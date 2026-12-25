@@ -187,7 +187,7 @@ namespace Deskside
             if (problem != null) Say(problem);
             Try(delegate { CameraSetup.Refresh(); if (CameraSetup.IsOn) pipe = FramePipe.Create(); });
             // Wait for Loaded: background results only return to this thread once the app is running.
-            Loaded += delegate { Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
+            Loaded += delegate { Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) TellUpdated(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
             updates.Tick += delegate { if (KeepSizes && settings.AutoUpdate) CheckForUpdate(false, null); };
             updates.Start();
             if (Application.Current != null) Application.Current.SessionEnding += delegate { leaving = true; };
@@ -233,6 +233,14 @@ namespace Deskside
             bool tried = settings.UpdateTried == ready.Version.ToString();   // it didn't take last time, so don't go round in circles
             if (settings.AutoUpdate && !tried && live == null && (opening || WindowState == WindowState.Minimized)) { StartUpdate(true); return; }
             if (isNew || tell != null) Say(tried ? "Deskside " + ready.Version + " didn't install by itself." : "Deskside " + ready.Version + " is ready." + (settings.AutoUpdate ? " It installs when you close Deskside, or right now." : ""), delegate { StartUpdate(true); }, "Update now");
+        }
+
+        // The first time a version opens after Deskside installed it.
+        void TellUpdated()
+        {
+            if (settings.UpdateTried != Update.Current.ToString()) return;
+            settings.UpdateTried = null; Try(settings.Save);
+            Say("Deskside updated itself to " + Update.Current + ".", delegate { System.Diagnostics.Process.Start(Update.Notes); }, "What's new");
         }
 
         void StartUpdate(bool reopen)

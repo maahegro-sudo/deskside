@@ -17,6 +17,7 @@ namespace Deskside
         const string Downloads = "https://github.com/maahegro-sudo/deskside/releases/download/";
 
         public Version Version; public string Installer;
+        public static string Notes { get { return "https://github.com/maahegro-sudo/deskside/releases/tag/v" + Current; } }
 
         public static Version Current { get { var v = Assembly.GetExecutingAssembly().GetName().Version; return new Version(v.Major, v.Minor, v.Build); } }
 
