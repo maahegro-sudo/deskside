@@ -25,7 +25,7 @@ Made by Claude, prompted by Hegro.
 - **Follow my face** keeps you in the middle as you move, front on or side on
 - **Lock the zoom** keeps your face the same size: it zooms in as you move back and out as you come closer, up to 400%
 - Focus, exposure, brightness, contrast, white balance and more, with a reset button
-- Save your favorite settings as looks, take photos, and open the picture in its own window
+- Save everything you've set as a [profile](#profiles) and switch back to it in one click, take photos, and open the picture in its own window
 
 <details>
 <summary><b>See the camera controls</b></summary>
@@ -166,7 +166,7 @@ Hold a gesture up to the camera for a moment and its effect plays from your hand
 
 </details>
 
-In the **Effects** tab, under **Hand gestures**, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
+In the **Gestures** tab, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
 
 <details>
 <summary><b>See how to choose what a gesture plays</b></summary>
@@ -257,6 +257,21 @@ In the **Effects** tab, under **Hand gestures**, you can pick any of the 35 spec
 <summary><b>Christmas</b></summary>
 
 ![Christmas morning, Candlelight, Mulled wine, Evergreen, Gingerbread, Frosty, Silver bells and Christmas card](docs/filters-christmas.png)
+
+</details>
+
+### Profiles
+
+Set up your picture the way you like, open the **Profiles** tab, give it a name such as Work or Gaming, and press **Save profile**. Click its name to switch back to it.
+
+- A profile keeps your filter, background, effects, gestures, zoom, quality, and the camera and advanced settings. Each camera has its own profiles.
+- The disk button saves the current settings over a profile, and the bin deletes it. **Undo** takes back a switch, a save or a delete.
+- Looks saved in earlier versions are in this tab too. They change only the camera and advanced settings.
+
+<details>
+<summary><b>See the Profiles tab</b></summary>
+
+![Three saved profiles, each with what it changes](docs/profiles.png)
 
 </details>
 

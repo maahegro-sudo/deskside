@@ -24,6 +24,27 @@ using Input = System.Windows.Input;
 
 namespace Deskside
 {
+    // Everything set for a camera, kept under a name. What's missing is left alone, as in the saved looks from before 1.5.11.
+    class Profile
+    {
+        public Dictionary<string, object> Controls; public Tune Tune; public Filter Filter; public Framing Framing; public VideoMode Quality;
+        public List<string> Effects; public string Background;   // empty for none
+        public bool? Mirror, FollowFace, LockZoom, Gestures; public Dictionary<string, string> GestureEffects;
+
+        // One of its own, so later changes to the camera don't reach what's saved.
+        public Profile Copy() { var j = new JavaScriptSerializer(); return j.Deserialize<Profile>(j.Serialize(this)); }
+        public static Profile From(Dictionary<string, object> look) { return new Profile { Controls = look.Where(p => !p.Key.StartsWith("tune.")).ToDictionary(p => p.Key, p => p.Value), Tune = MainWindow.LookTune(look) }; }
+
+        // A few words on what's in it.
+        public string About()
+        {
+            var all = new List<string>(); if (!string.IsNullOrEmpty(Background)) all.Add(Background.StartsWith("mine:") ? "your own background" : Background.ToLowerInvariant() + " background");
+            if (Filter != null && !Filter.Same(new Filter())) { string name = Filter.Ready.Where(p => p.Value.Same(Filter)).Select(p => p.Key).FirstOrDefault(); all.Add(name == null ? "your own filter" : name.ToLowerInvariant() + " filter"); }
+            if (Effects != null && Effects.Count > 0) all.Add(Effects.Count == 1 ? Effects[0].ToLowerInvariant() : Effects.Count + " effects"); if (FollowFace == true) all.Add("follows your face"); if (Quality != null) all.Add(Quality.Height == 2160 ? "4K" : Quality.Height + "p");
+            string text = all.Count == 0 ? "camera settings" : string.Join(", ", all); return char.ToUpperInvariant(text[0]) + text.Substring(1);
+        }
+    }
+
     // Everything is kept in one readable file next to the program.
     class Settings
     {
@@ -34,7 +55,8 @@ namespace Deskside
         public Dictionary<string, string> GestureEffects = new Dictionary<string, string>();   // the user's own, per gesture; empty for nothing
         public string Plays(Gestures.Kind g) { string own; return !GestureEffects.TryGetValue(g.Key, out own) || own == null || own != "" && Array.IndexOf(EffectEngine.Bursts, own) < 0 ? g.Effect : own; }
         public Dictionary<Gesture, string> Playing() { return Gestures ? Deskside.Gestures.All.Where(g => Plays(g) != "").ToDictionary(g => g.Is, g => Plays(g)) : null; }
-        // camera id -> look name -> control -> [value, auto]
+        public Dictionary<string, Dictionary<string, Profile>> Profiles = new Dictionary<string, Dictionary<string, Profile>>();   // per camera, by name
+        // Only from versions before 1.5.11: camera id -> look name -> control -> [value, auto]
         public Dictionary<string, Dictionary<string, Dictionary<string, object>>> Looks = new Dictionary<string, Dictionary<string, Dictionary<string, object>>>();
 
         public Dictionary<string, Filter> Filters = new Dictionary<string, Filter>();   // the user's own, by name
@@ -65,7 +87,7 @@ namespace Deskside
             try
             {
                 var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
-                if (!s.Remember) s.Forget();
+                s.MoveLooks(); if (!s.Remember) s.Forget();
                 return s;
             }
             catch (Exception e)
@@ -78,7 +100,14 @@ namespace Deskside
             }
         }
 
-        // Back to the defaults for the camera. Saved filters, saved looks, shortcuts and the window stay.
+        // Saved looks became profiles.
+        internal void MoveLooks()
+        {
+            foreach (var cam in Looks) foreach (var look in cam.Value) { Dictionary<string, Profile> here; if (!Profiles.TryGetValue(cam.Key, out here)) Profiles[cam.Key] = here = new Dictionary<string, Profile>(); if (!here.ContainsKey(look.Key)) here[look.Key] = Profile.From(look.Value); }
+            Looks.Clear();
+        }
+
+        // Back to the defaults for the camera. Saved filters, profiles, shortcuts and the window stay.
         void Forget() { Using.Clear(); Framings.Clear(); Tunes.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Backgrounds.Clear(); Mirror = FollowFace = false; LockZoom = true; }
 
         // Written beside the old file first, so being cut off halfway can't lose what was saved.
@@ -130,14 +159,27 @@ namespace Deskside
             new[] { "Filters", "\uE790", "They also show in Discord, OBS and other apps." }, new[] { "Adjust", "\uE9E9", "Fine-tune the picture, then save it as your own filter." },
             new[] { "Background", "\uE91B", "Hides your room. It shows in your other apps too." },
             new[] { "Effects", "\uE945", "Tap to play one. Right-click it to set a hotkey." }, new[] { "Keep on", "\uE76E", "Mix as many as you like. Worn ones follow your head." },
+            new[] { "Gestures", "\uE8E1", "Make one with your hand and its effect plays." },
             new[] { "Camera", "\uE722", "The webcam's own settings, for every app." },
-            new[] { "Advanced", "\uE9F5", "Extra fixes that work with any webcam." } };
+            new[] { "Advanced", "\uE9F5", "Extra fixes that work with any webcam." },
+            new[] { "Profiles", "\uE728", "Save how it's set now, and switch back in one click." } };
         readonly Dictionary<string, Button> deskTabs = new Dictionary<string, Button>(); readonly Grid deskRow = new Grid();
         readonly StackPanel screen = new StackPanel(); readonly Border dockHost = new Border(), panelBack = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1) };
         readonly TextBlock deskHint = Text("", "Quiet"); readonly WrapPanel subs = new WrapPanel(); Button power;
         internal static bool Wide;   // normal mode, for the parts that lay themselves out
         // Longer names get more room.
-        static GridLength TabWidth(string name) { return new GridLength(Math.Max(6, name.Length) + 2, GridUnitType.Star); }
+        GridLength TabWidth(string name) { return new GridLength(TabText(name) + 4, GridUnitType.Star); }
+        readonly Dictionary<string, double> tabText = new Dictionary<string, double>();
+        double TabText(string name)
+        {
+            double w; if (tabText.TryGetValue(name, out w)) return w; var t = new TextBlock { Text = name, FontFamily = FontFamily, FontSize = 10, Style = null }; t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); return tabText[name] = t.DesiredSize.Width;
+        }
+        // The names get a little smaller in a narrow window, so none is cut off.
+        void FitTabs()
+        {
+            var shown = deskTabs.Where(t => t.Value.Visibility == Visibility.Visible).ToList(); if (deskRow.ActualWidth <= 0 || shown.Count == 0) return;
+            double size = Math.Max(9, Math.Min(compact ? 10 : 11, Math.Floor((deskRow.ActualWidth - shown.Count * 3) / shown.Sum(t => TabText(t.Key)) * 20) / 2)); foreach (var t in shown) ((TextBlock)((StackPanel)t.Value.Content).Children[1]).FontSize = size;
+        }
         List<string> TabsHere() { return deskTabs.Keys.Where(t => compact || t != "Preview").ToList(); }
 
         // Where something shows: a tab, "tab/part", several with | between, or "-" for nowhere.
@@ -252,6 +294,7 @@ namespace Deskside
             if (settings.FullSize != null && settings.FullSize.Length == 2) fullSize = new Size(settings.FullSize[0], settings.FullSize[1]);
             if (settings.CompactSize != null && settings.CompactSize.Length == 2) compactSize = new Size(settings.CompactSize[0], settings.CompactSize[1]);
             SetCompact(settings.Compact); browsing = true; Arrange();
+            deskRow.SizeChanged += delegate { FitTabs(); };
             SizeChanged += delegate { Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded); };   // after the page has its new width
             Closing += delegate(object o, System.ComponentModel.CancelEventArgs e)
             {
@@ -503,7 +546,7 @@ namespace Deskside
             if (IsLoaded) NoteSize();
             if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
             compact = on; Wide = !on; browsing = false; sizeButton.Content = on ? "Full size" : "Compact mode";
-            MinWidth = on ? 380 : 960; MinHeight = on ? 460 : 540; var size = on ? compactSize : fullSize;
+            MinWidth = on ? 410 : 960; MinHeight = on ? 460 : 540; var size = on ? compactSize : fullSize;
             Width = Math.Max(MinWidth, Math.Min(size.Width, SystemParameters.VirtualScreenWidth)); Height = Math.Max(MinHeight, Math.Min(size.Height, SystemParameters.VirtualScreenHeight));
             if (IsLoaded)
             {
@@ -558,13 +601,13 @@ namespace Deskside
             resetHere.Margin = compact ? new Thickness(0, 8, 10, 8) : new Thickness(0); AutomationProperties.SetName(resetHere, compact ? "Reset to default settings, compact" : "Reset to default settings");
 
             // Two columns beside each other for a camera in normal mode, otherwise one.
-            var left = main.ColumnDefinitions[0]; var right = main.ColumnDefinitions[1]; right.MinWidth = desk ? 388 : 0; right.MaxWidth = desk ? 480 : double.PositiveInfinity;
+            var left = main.ColumnDefinitions[0]; var right = main.ColumnDefinitions[1]; right.MinWidth = desk ? 404 : 0; right.MaxWidth = desk ? 480 : double.PositiveInfinity;
             left.Width = desk ? new GridLength(1.25, GridUnitType.Star) : one; right.Width = desk ? one : none;
             int wide = desk ? 1 : 2, column = desk ? 1 : 0; Grid.SetColumnSpan(bar, 2); Grid.SetColumnSpan(screen, wide); Grid.SetRowSpan(screen, desk ? 5 : 1);
             foreach (var part in new FrameworkElement[] { deskRow, deskHint, subs, scroller }) { Grid.SetColumn(part, column); Grid.SetColumnSpan(part, wide); }
             screen.Margin = desk ? new Thickness(24, 0, 20, 16) : new Thickness(0); panelBack.Margin = desk ? new Thickness(0, 0, 20, 20) : new Thickness(0);
             deskRow.Margin = desk ? new Thickness(6, 8, 26, 0) : new Thickness(4, 6, 4, 0); deskRow.ColumnDefinitions[0].Width = desk ? none : TabWidth("Preview"); deskTabs["Preview"].Visibility = desk ? Visibility.Collapsed : Visibility.Visible;
-            foreach (var t in deskTabs) ((TextBlock)((StackPanel)t.Value.Content).Children[1]).FontSize = desk ? 11 : 10;
+            FitTabs();
             deskHint.Margin = desk ? new Thickness(18, 12, 36, 10) : new Thickness(16, 12, 16, 10); subs.Margin = desk ? new Thickness(18, 0, 30, 4) : compact ? new Thickness(16, 0, 10, 4) : new Thickness(24, 0, 24, 6);
             scroller.Margin = desk ? new Thickness(1, 0, 24, 24) : new Thickness(0);
             page.Margin = compact ? cam ? new Thickness(16, 2, 14, 12) : new Thickness(12, 2, 12, 12) : desk ? new Thickness(17, 2, 8, 4) : new Thickness(24, 4, 24, 24); page.MaxWidth = compact ? 760 : double.PositiveInfinity; page.HorizontalAlignment = compact || desk ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
@@ -920,9 +963,10 @@ namespace Deskside
 
             if (cam.Controls.Count == 0) { Card("No adjustable settings", "This camera doesn't let Windows change its picture."); foreach (var t in Inside(page.Children[page.Children.Count - 1])) At(t, null); }
 
+            StackPanel card = null;
             foreach (var group in cam.Controls.GroupBy(c => c.Group))
             {
-                spot = "Camera/" + group.Key; var card = Card(group.Key, group.Key == "Framing" ? "These move the webcam itself, for every app. Most webcams only pan and tilt once you zoom in." : null);
+                spot = "Camera/" + group.Key; card = Card(group.Key, group.Key == "Framing" ? "These move the webcam itself, for every app. Most webcams only pan and tilt once you zoom in." : null);
                 foreach (var each in group)
                 {
                     var c = each; bool loading = false;
@@ -954,7 +998,8 @@ namespace Deskside
                     card.Children.Add(Row(c.Label, s, shown, auto));
                 }
             }
-            spot = "Advanced"; advanced(); spot = "Camera/Looks"; LooksCard(cam, refresh); spot = null;
+            if (card != null) { var back = Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); Changed(cam); }); back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(0, 12, 0, 0); card.Children.Add(back); }
+            spot = "Advanced"; advanced(); spot = "Profiles"; ProfilesCard(cam, refresh); spot = null;
             onSlow = delegate { if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed) refresh(); };
             onLeave = delegate { stop(); Keep(); cam.Close(); };
         }
@@ -993,7 +1038,7 @@ namespace Deskside
             var before = cam.Snapshot(); var refused = new List<string>();
             foreach (var c in cam.Controls) if (!c.Reset()) refused.Add(c.Label);
             var undos = resets.Select(r => r()).ToList(); refresh(); Changed(cam);
-            Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters, looks and backgrounds are still here.",
+            Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters, profiles and backgrounds are still here.",
                 delegate { ApplyLook(cam, before); foreach (var u in undos) u(); refresh(); Changed(cam); });
         }
 
@@ -1225,7 +1270,7 @@ namespace Deskside
                 q.Children.Add(h1); q.Children.Add(sizes); q.Children.Add(h2); q.Children.Add(rates);
             }
 
-            spot = "Effects|Keep on";
+            spot = "Effects|Gestures|Keep on";
             var fx0 = Card("Special effects", "Tap one while your camera is on. It plays once over your picture. Right-click one to choose its hotkey.");
             var fx = At(new StackPanel(), "Effects"); fx0.Children.Add(fx);
             CheckBox keys = null; var names = new List<Action>(); Action rename = delegate { foreach (var n in names) n(); keys.IsChecked = settings.EffectShortcuts; };
@@ -1252,9 +1297,8 @@ namespace Deskside
             keys = new Toggle { Content = "Hotkeys work from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 10, 0, 14) };
             keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); rename(); };
             fx.Children.Add(keys);
-            var byHand = new StackPanel { Margin = new Thickness(0, 2, 0, 0) }; Menu(fx, byHand, "once", "Hand gestures", Gestures.All.Length, " gestures", null);
+            var byHand = At(new StackPanel { Margin = new Thickness(0, 2, 0, 0) }, "Gestures"); fx0.Children.Add(byHand);
             GestureRows(byHand, delegate { if (preview != null) preview.Gestures = settings.Playing(); });
-            Action onlyKeys = delegate { keys.Visibility = byHand.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }; fx.Children.OfType<Strip>().First().Shows.Add(onlyKeys); onlyKeys();
             fx = At(new StackPanel(), "Keep on"); fx0.Children.Add(fx);
             var stay = At(Text("Keep on", null), "-"); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 12, 0, 6); fx.Children.Add(stay);
             fx.Children.Add(At(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"), "-"));
@@ -1366,7 +1410,19 @@ namespace Deskside
                 tune = t; if (preview != null) preview.Tune = t; settings.Tunes[cam.Id] = t; saveSoon.Stop(); saveSoon.Start();
                 thirds.Visibility = t.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed; foreach (var a in tuned) a();
             };
-            thirds.Visibility = tune.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed; tuneNow = delegate { return tune; }; tuneTo = retune;
+            thirds.Visibility = tune.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed;
+            profileNow = delegate
+            {
+                return new Profile { Tune = tune, Filter = filter, Framing = framing, Quality = quality, Effects = settings.Effects, Background = scene ?? "", Mirror = settings.Mirror, FollowFace = settings.FollowFace, LockZoom = settings.LockZoom, Gestures = settings.Gestures, GestureEffects = settings.GestureEffects }.Copy();
+            };
+            profileTo = delegate(Profile saved)
+            {
+                // The background goes first, so the room doesn't show in between. When its file has gone, the room still stays hidden.
+                var p = saved.Copy(); if (p.Background != null) behind(p.Background == "" ? null : Backdrops.Known(p.Background) ?? "Soft blur");
+                if (p.Tune != null) retune(p.Tune); if (p.LockZoom != null) hold.IsChecked = p.LockZoom;
+                if (p.Gestures != null) { settings.Gestures = p.Gestures.Value; settings.GestureEffects = p.GestureEffects ?? new Dictionary<string, string>(); if (preview != null) preview.Gestures = settings.Playing(); gesturesShown(); }
+                put(p.Filter ?? filter, p.Framing != null ? p.Framing.Checked() : framing, p.Mirror ?? settings.Mirror, p.FollowFace ?? settings.FollowFace, modes.FirstOrDefault(m => m.Same(p.Quality)), p.Effects ?? settings.Effects);
+            };
             advanced = delegate { AdvancedCard(delegate { return tune; }, retune, tuned); };
 
             resets.Add(delegate { string was = scene; behind(null); return delegate { behind(was); }; });
@@ -1463,7 +1519,7 @@ namespace Deskside
             g.ClipGeometry = new RectangleGeometry(new Rect(0, 0, w, h)); var image = new DrawingImage(g); image.Freeze(); return image;
         }
 
-        Func<Tune> tuneNow; Action<Tune> tuneTo;
+        Func<Profile> profileNow; Action<Profile> profileTo; Action gesturesShown;
 
         void AdvancedCard(Func<Tune> now, Action<Tune> set, List<Action> refreshers)
         {
@@ -1543,42 +1599,45 @@ namespace Deskside
                 };
                 refresh.Add(show); show();
             }
+            gesturesShown = delegate { on.IsChecked = list.IsEnabled = settings.Gestures; foreach (var a in refresh) a(); };
         }
 
-        void LooksCard(Camera cam, Action refresh)
+        // Everything set for this camera, saved under names.
+        void ProfilesCard(Camera cam, Action refresh)
         {
-            var card = Card("Saved looks", "Keep a set of camera settings, the advanced ones included, and switch back to it in one click.");
-            var list = new WrapPanel(); card.Children.Add(list);
-            Dictionary<string, Dictionary<string, object>> looks;
-            if (!settings.Looks.TryGetValue(cam.Id, out looks)) looks = new Dictionary<string, Dictionary<string, object>>();
-            Action fill = null;
+            var card = Card("Profiles", "A profile keeps everything set for this camera: filter, background, effects, gestures, zoom, quality, and the camera and advanced settings.");
+            Dictionary<string, Profile> all; if (!settings.Profiles.TryGetValue(cam.Id, out all)) all = new Dictionary<string, Profile>();
+            Func<Profile> now = delegate { var p = profileNow(); p.Controls = cam.Snapshot(); return p; };
+            Action<Profile> to = delegate(Profile p) { profileTo(p); if (p.Controls != null) ApplyLook(cam, p.Controls); refresh(); Changed(cam); };
+            var box = new TextBox { MaxLength = 40, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }; AutomationProperties.SetName(box, "Name for this profile");
+            var list = new StackPanel { Margin = new Thickness(0, 10, 0, 0) }; var none = Text("No profiles yet. Set up your picture the way you like, give it a name such as Work or Gaming, and save it.", "Quiet"); Action fill = null;
+            // Saves, and says so with a way back.
+            Action<string, Profile, string> set = delegate(string name, Profile p, string said)
+            {
+                Profile was; all.TryGetValue(name, out was); if (p == null) all.Remove(name); else all[name] = p; settings.Profiles[cam.Id] = all; Try(settings.Save); fill();
+                Say(said, delegate { if (was == null) all.Remove(name); else all[name] = was; Try(settings.Save); fill(); });
+            };
             fill = delegate
             {
-                list.Children.Clear();
-                foreach (string each in looks.Keys.ToList())
+                list.Children.Clear(); none.Visibility = all.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                foreach (string each in all.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase).ToList())
                 {
-                    string name = each;
-                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); Tune t = LookTune(looks[name]); if (t != null) tuneTo(t); refresh(); Changed(cam); }); use.Margin = new Thickness(0, 0, 2, 8);
-                    var remove = Button("\u00D7", false, delegate { looks.Remove(name); Try(settings.Save); fill(); });
-                    remove.Padding = new Thickness(9, 7, 9, 7); remove.Margin = new Thickness(0, 0, 12, 8);
-                    remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
-                    list.Children.Add(use); list.Children.Add(remove);
+                    string name = each; var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) }; var words = new StackPanel(); var title = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, FontWeight = FontWeights.SemiBold }; words.Children.Add(title);
+                    var about = Text(all[name].About(), "Quiet"); about.FontSize = 12; about.TextTrimming = TextTrimming.CharacterEllipsis; about.TextWrapping = TextWrapping.NoWrap; about.Margin = new Thickness(0, 2, 0, 0); words.Children.Add(about);
+                    var use = Button("", false, delegate { var before = now(); to(all[name]); Say(name + " is on.", delegate { to(before); }); }); use.SetResourceReference(StyleProperty, "Entry"); use.Content = words; use.Margin = new Thickness(0); use.ToolTip = "Switch to " + name; AutomationProperties.SetName(use, "Use " + name); AutomationProperties.SetHelpText(use, about.Text);
+                    var again = Small("\uE74E", "Save the current settings to " + name, delegate { set(name, now(), name + " now has the current settings."); }); var remove = Small("\uE74D", "Delete " + name, delegate { set(name, null, name + " is deleted."); });
+                    foreach (var b in new[] { remove, again }) { b.Margin = new Thickness(6, 0, 0, 0); b.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(b, Dock.Right); row.Children.Add(b); }
+                    row.Children.Add(use); list.Children.Add(row);
                 }
             };
-            fill();
-            var box = new TextBox { Width = 180, MaxLength = 40, Margin = new Thickness(0, 0, 8, 8), VerticalAlignment = VerticalAlignment.Top };
-            AutomationProperties.SetName(box, "Name for this look");
-            var label = Text("Name", null); label.Margin = new Thickness(0, 7, 8, 0);
-            var row = new WrapPanel(); row.Children.Add(label); row.Children.Add(box);
-            row.Children.Add(Button("Save current look", false, delegate
+            Action save = delegate
             {
-                string name = box.Text.Trim();
-                if (name == "") { Say("Give the look a name first, such as Daytime."); box.Focus(); return; }
-                var look = cam.Snapshot(); look["tune."] = new object[] { 0, false }; foreach (var a in tuneNow().Amounts) look["tune." + a.Key] = new object[] { a.Value, false }; looks[name] = look; settings.Looks[cam.Id] = looks;
-                Try(settings.Save); box.Clear(); fill();
-            }));
-            row.Children.Add(Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); Changed(cam); }));
-            card.Children.Add(row);
+                string name = box.Text.Trim(); if (name == "") { Say("Give the profile a name first, such as Work."); box.Focus(); return; }
+                name = all.Keys.FirstOrDefault(k => string.Equals(k, name, StringComparison.CurrentCultureIgnoreCase)) ?? name; bool had = all.ContainsKey(name); box.Clear(); set(name, now(), name + (had ? " now has the current settings." : " is saved."));
+            };
+            var add = Button("Save profile", true, delegate { save(); }); add.Margin = new Thickness(0); box.KeyDown += delegate(object o, Input.KeyEventArgs e) { if (e.Key == Input.Key.Enter) { e.Handled = true; save(); } };
+            var top = new DockPanel { Margin = new Thickness(0, 4, 0, 4) }; DockPanel.SetDock(add, Dock.Right); top.Children.Add(add); var hint = Text("Name, such as Work", "Quiet"); hint.IsHitTestVisible = false; hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new Thickness(13, 0, 0, 0); box.TextChanged += delegate { hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed; };
+            var field = new Grid(); field.Children.Add(box); field.Children.Add(hint); top.Children.Add(field); card.Children.Add(top); card.Children.Add(none); card.Children.Add(list); fill();
         }
 
         // The advanced settings kept in a look. Looks from before there were any leave them alone.
@@ -1886,7 +1945,7 @@ namespace Deskside
             window.SetCompact(true);
             foreach (bool small in new[] { false, true })
             {
-                window.Width = small ? 380 : 430; window.Height = small ? 560 : 800;
+                window.Width = small ? 410 : 430; window.Height = small ? 560 : 800;
                 foreach (string page in new[] { "list", "cam:", "aud:", "settings" })
                 {
                     window.ShowCompact(page); await Task.Delay(150);
@@ -2190,6 +2249,9 @@ namespace Deskside
                 if (!quiet) check("  saved look survives saving to disk format", delegate
                 {
                     var json = new JavaScriptSerializer();
+                    var old = new Settings(); var kept = cam.Snapshot(); kept["tune."] = new object[] { 0, false }; kept["tune.noise"] = new object[] { 40, false }; old.Looks[cam.Id] = new Dictionary<string, Dictionary<string, object>> { { "a", kept } };
+                    old = new JavaScriptSerializer().Deserialize<Settings>(new JavaScriptSerializer().Serialize(old)); old.MoveLooks(); var moved = old.Profiles[cam.Id]["a"].Copy();
+                    if (old.Looks.Count > 0 || moved.Controls.Count != cam.Controls.Count || moved.Tune.Get("noise") != 40 || moved.Filter != null || moved.Background != null || moved.Mirror != null) return "a saved look wasn't kept as a profile";
                     var s = new Settings(); s.Looks[cam.Id] = new Dictionary<string, Dictionary<string, object>> { { "a", cam.Snapshot() } };
                     var back = json.Deserialize<Settings>(json.Serialize(s));
                     string was = json.Serialize(cam.Snapshot());

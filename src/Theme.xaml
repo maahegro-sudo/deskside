@@ -90,6 +90,13 @@
       <Trigger Property="Tag" Value="on"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Trigger>
     </Style.Triggers>
   </Style>
+  <Style x:Key="Entry" TargetType="Button">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="b" CornerRadius="8" Padding="14,9,14,10" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1"><ContentPresenter HorizontalAlignment="Stretch"/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Pill" TargetType="Button">
     <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="{DynamicResource QuietInk}"/><Setter Property="Margin" Value="0,0,6,6"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
