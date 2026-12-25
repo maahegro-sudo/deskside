@@ -10,7 +10,7 @@ Camera, sound and device controls for Windows. Made by Hegro.
 
 ## Install
 
-Download `Deskside-Setup-<version>.exe` from [the latest release](../../releases/latest) and run it. It installs for your account only and needs no admin password. After that, Deskside updates itself. You can turn that off in Settings.
+Download `Deskside-Setup-<version>.exe` from [the latest release](../../releases/latest) and run it. It installs for your account only and needs no admin password. After that, Deskside updates itself. You can turn that off in Settings. Your settings carry over between updates.
 
 ## Build
 

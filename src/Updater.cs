@@ -14,10 +14,10 @@ namespace Deskside
     class Update
     {
         const string Latest = "https://api.github.com/repos/maahegro-sudo/deskside/releases/latest";
+        const string Recent = "https://api.github.com/repos/maahegro-sudo/deskside/releases?per_page=10";
         const string Downloads = "https://github.com/maahegro-sudo/deskside/releases/download/";
 
         public Version Version; public string Installer;
-        public static string Notes { get { return "https://github.com/maahegro-sudo/deskside/releases/tag/v" + Current; } }
 
         public static Version Current { get { var v = Assembly.GetExecutingAssembly().GetName().Version; return new Version(v.Major, v.Minor, v.Build); } }
 
@@ -44,6 +44,18 @@ namespace Deskside
             File.WriteAllBytes(file, bytes);
             if (AssemblyName.GetAssemblyName(file).Version.ToString(3) != version.ToString(3)) throw new InvalidDataException("the download is a different version than it says");
             return new Update { Version = version, Installer = file };
+        }
+
+        // What changed in this version and the ones before it, newest first: version, then text.
+        public static List<KeyValuePair<Version, string>> History()
+        {
+            var list = new List<KeyValuePair<Version, string>>();
+            foreach (var release in ((object[])new JavaScriptSerializer().DeserializeObject(System.Text.Encoding.UTF8.GetString(Get(Recent)))).Cast<Dictionary<string, object>>())
+            {
+                Version v; if (!Version.TryParse(((string)release["tag_name"]).TrimStart('v'), out v) || v > Current) continue;
+                list.Add(new KeyValuePair<Version, string>(v, ((string)release["body"] ?? "").Replace("\r", "").Trim()));
+            }
+            return list.OrderByDescending(r => r.Key).ToList();
         }
 
         static byte[] Get(string url)

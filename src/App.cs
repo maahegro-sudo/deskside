@@ -34,6 +34,9 @@ namespace Deskside
         public Dictionary<string, Filter> Filters = new Dictionary<string, Filter>();   // the user's own, by name
         public Dictionary<string, Filter> Using = new Dictionary<string, Filter>();     // last filter per camera
         public bool Mirror, FollowFace, Compact;
+        public bool Remember = true;   // open with the camera settings last used
+        public Dictionary<string, Dictionary<string, object>> Controls = new Dictionary<string, Dictionary<string, object>>();   // the webcam's own settings, per camera
+        public string Last;            // the page that was open
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
         public List<string> Closed = new List<string>();   // sidebar categories folded away
@@ -46,7 +49,12 @@ namespace Deskside
         {
             problem = null;
             if (!File.Exists(FilePath)) return new Settings();
-            try { return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings(); }
+            try
+            {
+                var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                if (!s.Remember) s.Forget();
+                return s;
+            }
             catch (Exception e)
             {
                 // Keep the unreadable file so nothing saved is lost.
@@ -57,7 +65,15 @@ namespace Deskside
             }
         }
 
-        public void Save() { File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this)); }
+        // Back to the defaults for the camera. Saved filters, saved looks, shortcuts and the window stay.
+        void Forget() { Using.Clear(); Framings.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; }
+
+        // Written beside the old file first, so being cut off halfway can't lose what was saved.
+        public void Save()
+        {
+            string fresh = FilePath + ".new"; File.WriteAllText(fresh, new JavaScriptSerializer().Serialize(this));
+            if (File.Exists(FilePath)) File.Replace(fresh, FilePath, null); else File.Move(fresh, FilePath);
+        }
     }
 
     class MainWindow : Window
@@ -105,7 +121,7 @@ namespace Deskside
 
         public MainWindow(Settings settings, string problem)
         {
-            this.settings = settings;
+            this.settings = settings; selected = settings.Last;
             Title = "Deskside"; Width = fullSize.Width; Height = fullSize.Height; ResizeMode = ResizeMode.CanResize; MinWidth = 640; MinHeight = 460;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -166,7 +182,7 @@ namespace Deskside
             if (settings.CompactSize != null && settings.CompactSize.Length == 2) compactSize = new Size(settings.CompactSize[0], settings.CompactSize[1]);
             SetCompact(settings.Compact); browsing = true; Arrange();
             SizeChanged += delegate { Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded); };   // after the page has its new width
-            Closing += delegate { NoteSize(); if (KeepSizes) Try(settings.Save); };
+            Closing += delegate { NoteSize(); Keep(); settings.Last = selected; if (KeepSizes) Try(settings.Save); };
 
             nav.SelectionChanged += delegate
             {
@@ -175,7 +191,7 @@ namespace Deskside
             };
             fast.Tick += delegate { if (onFast != null) Try(onFast); };
             slow.Tick += delegate { Try(SlowTick); };
-            saveSoon.Tick += delegate { saveSoon.Stop(); Try(settings.Save); };
+            saveSoon.Tick += delegate { saveSoon.Stop(); Keep(); Try(settings.Save); };
             rescan.Tick += delegate { rescan.Stop(); Try(delegate { Scan(); }); };
             SourceInitialized += delegate
             {
@@ -204,7 +220,67 @@ namespace Deskside
             noticeBar.SetResourceReference(Border.BorderBrushProperty, undoWith != null ? "Accent" : "Alert");
         }
 
+        // ---- remembering the webcam's own settings
+
+        Action keep; readonly HashSet<Camera> restored = new HashSet<Camera>();
+
+        // Something was changed here, so save how the webcam is set now, once the changes stop coming.
+        void Changed(Camera cam) { keep = delegate { var now = cam.Snapshot(); if (now.Count > 0) settings.Controls[cam.Id] = now; }; saveSoon.Stop(); saveSoon.Start(); }
+
+        void Keep() { var k = keep; keep = null; if (k != null) Try(k); }
+
+        // Webcams can forget their settings when unplugged, so put them back the first time one is opened.
+        void Restore(Camera cam)
+        {
+            Dictionary<string, object> saved;
+            if (!KeepSizes || !settings.Remember || !restored.Add(cam) || !settings.Controls.TryGetValue(cam.Id, out saved)) return;
+            var different = new Dictionary<string, object>();
+            foreach (var c in cam.Controls)
+            {
+                object was; int v; bool a; if (!saved.TryGetValue(c.Key, out was) || !c.Read(out v, out a)) continue;
+                var pair = ((IEnumerable)was).Cast<object>().ToArray(); bool auto = Convert.ToBoolean(pair[1]);
+                if (auto != a || (!auto && Convert.ToInt32(pair[0]) != v)) different[c.Key] = was;
+            }
+            ApplyLook(cam, different);
+        }
+
         // ---- updates
+
+        List<KeyValuePair<Version, string>> news; bool newsOpen; FrameworkElement newsCard;
+
+        // The list of changes, on the Settings page.
+        async void FillNews(StackPanel into)
+        {
+            into.Children.Clear(); if (!newsOpen) return;
+            if (news == null)
+            {
+                into.Children.Add(Text("Loading...", "Quiet")); string problem = null;
+                try { news = await Task.Run(() => Update.History()); }
+                catch (Exception e) { problem = "Couldn't load this. You may be offline. (" + e.Message.TrimEnd('.') + ")"; }
+                into.Children.Clear();
+                if (news == null) { into.Children.Add(Text(problem, "Quiet")); return; }
+            }
+            if (news.Count == 0) into.Children.Add(Text("Nothing to show yet.", "Quiet"));
+            foreach (var release in news)
+            {
+                var h = Text("Version " + release.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 10, 0, 4); into.Children.Add(h);
+                foreach (string each in release.Value.Split('\n').Where(l => l.Trim() != ""))
+                {
+                    // Just enough Markdown for these notes: bullets and bold.
+                    string line = each.Trim().TrimStart('#', ' '); if (line.StartsWith("- ") || line.StartsWith("* ")) line = "\u2022 " + line.Substring(2);
+                    var t = Text("", "Quiet"); t.Margin = new Thickness(0, 0, 0, 4); var parts = line.Split(new[] { "**" }, StringSplitOptions.None);
+                    for (int i = 0; i < parts.Length; i++) t.Inlines.Add(new System.Windows.Documents.Run(parts[i]) { FontWeight = i % 2 == 1 ? FontWeights.SemiBold : FontWeights.Normal });
+                    into.Children.Add(t);
+                }
+            }
+        }
+
+        void ShowNews()
+        {
+            newsOpen = true; if (selected == "settings") Show("settings"); else Select("settings");
+            browsing = false; Arrange();
+            Dispatcher.BeginInvoke((Action)delegate { if (newsCard != null) newsCard.BringIntoView(new Rect(0, 0, 1, Math.Max(1, scroller.ViewportHeight - 40))); }, DispatcherPriority.Loaded);
+        }
 
         readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
         Update ready; bool checking, leaving;
@@ -240,7 +316,7 @@ namespace Deskside
         {
             if (settings.UpdateTried != Update.Current.ToString()) return;
             settings.UpdateTried = null; Try(settings.Save);
-            Say("Deskside updated itself to " + Update.Current + ".", delegate { System.Diagnostics.Process.Start(Update.Notes); }, "What's new");
+            Say("Deskside updated itself to " + Update.Current + ".", ShowNews, "What's new");
         }
 
         void StartUpdate(bool reopen)
@@ -539,7 +615,7 @@ namespace Deskside
         void CameraPage(Camera cam)
         {
             Header(cam.Name, "Lens and picture settings apply in every app that uses this camera.");
-            cam.Open();
+            cam.Open(); Restore(cam);
             var refreshers = new List<Action>();
             Action refresh = delegate { foreach (var r in refreshers) r(); };
 
@@ -557,7 +633,7 @@ namespace Deskside
                 foreach (var each in group)
                 {
                     var c = each; bool loading = false;
-                    if (c.Choices != null) { card.Children.Add(ChoiceRow(c, refreshers)); continue; }
+                    if (c.Choices != null) { card.Children.Add(ChoiceRow(cam, c, refreshers)); continue; }
                     var s = new Slider { Minimum = c.Min, Maximum = c.Max, SmallChange = c.Step, LargeChange = Math.Max(c.Step, (c.Max - c.Min) / 10) };
                     var shown = Text("", "Quiet");
                     var auto = c.CanAuto && c.CanManual ? new CheckBox { Content = "Auto" } : null;
@@ -574,11 +650,12 @@ namespace Deskside
                         if (loading) return;
                         shown.Text = Percent(c, (int)s.Value);
                         if (!c.Write((int)Math.Round(s.Value), false)) { Say(c.Label + " wasn't accepted by the camera."); read(); }
+                        Changed(cam);
                     };
                     if (auto != null) auto.Click += delegate
                     {
                         if (!c.Write((int)Math.Round(s.Value), auto.IsChecked == true)) Say(c.Label + " wasn't accepted by the camera.");
-                        read();
+                        read(); Changed(cam);
                     };
                     read(); refreshers.Add(read);
                     card.Children.Add(Row(c.Label, s, shown, auto));
@@ -586,14 +663,14 @@ namespace Deskside
             }
             if (cam.Controls.Count > 0) LooksCard(cam, refresh);
             onSlow = delegate { if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed) refresh(); };
-            onLeave = delegate { stop(); cam.Close(); };
+            onLeave = delegate { stop(); Keep(); cam.Close(); };
         }
 
         // A setting with named options: a switch for off and on, otherwise a button for each.
-        UIElement ChoiceRow(CameraControl c, List<Action> refreshers)
+        UIElement ChoiceRow(Camera cam, CameraControl c, List<Action> refreshers)
         {
             var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), MinHeight = 30 }; int now = -1; Action read = null;
-            Action<int> set = delegate(int v) { if (!c.Write(v, false)) Say(c.Label + " wasn't accepted by the camera."); now = -1; read(); };
+            Action<int> set = delegate(int v) { if (!c.Write(v, false)) Say(c.Label + " wasn't accepted by the camera."); now = -1; read(); Changed(cam); };
             if (c.Choices.Length == 2)
             {
                 var on = new CheckBox { Content = c.Label }; row.Children.Add(on); on.Click += delegate { set(on.IsChecked == true ? 1 : 0); };
@@ -622,9 +699,9 @@ namespace Deskside
         {
             var before = cam.Snapshot(); var refused = new List<string>();
             foreach (var c in cam.Controls) if (!c.Reset()) refused.Add(c.Label);
-            var undos = resets.Select(r => r()).ToList(); refresh();
+            var undos = resets.Select(r => r()).ToList(); refresh(); Changed(cam);
             Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters and looks are still here.",
-                delegate { ApplyLook(cam, before); foreach (var u in undos) u(); refresh(); });
+                delegate { ApplyLook(cam, before); foreach (var u in undos) u(); refresh(); Changed(cam); });
         }
 
         // Preview, filters and the pop-out window. Returns what turns the camera off.
@@ -970,7 +1047,7 @@ namespace Deskside
                 foreach (string each in looks.Keys.ToList())
                 {
                     string name = each;
-                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); refresh(); }); use.Margin = new Thickness(0, 0, 2, 8);
+                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); refresh(); Changed(cam); }); use.Margin = new Thickness(0, 0, 2, 8);
                     var remove = Button("\u00D7", false, delegate { looks.Remove(name); Try(settings.Save); fill(); });
                     remove.Padding = new Thickness(9, 7, 9, 7); remove.Margin = new Thickness(0, 0, 12, 8);
                     remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
@@ -989,7 +1066,7 @@ namespace Deskside
                 looks[name] = cam.Snapshot(); settings.Looks[cam.Id] = looks;
                 Try(settings.Save); box.Clear(); fill();
             }));
-            row.Children.Add(Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); }));
+            row.Children.Add(Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); Changed(cam); }));
             card.Children.Add(row);
         }
 
@@ -1055,7 +1132,11 @@ namespace Deskside
 
         void SettingsPage()
         {
-            Header("Settings", "Your camera, sound and settings stay on this PC. Deskside has no account and only goes online to look for updates.");
+            Header("Settings", "Your camera, sound and settings stay on this PC. Deskside has no account and only goes online for updates and their release notes.");
+            var memory = Card("Your camera settings", "When on, Deskside opens with the filter, effects, zoom, quality and webcam settings you last used, also after an update. When off, filters, effects, zoom and quality start at their defaults each time, and the webcam's own settings are left alone. Saved filters and looks always stay.");
+            var remember = new CheckBox { Content = "Remember my settings", IsChecked = settings.Remember };
+            RoutedEventHandler rememberSet = delegate { settings.Remember = remember.IsChecked == true; Try(settings.Save); }; remember.Checked += rememberSet; remember.Unchecked += rememberSet;
+            memory.Children.Add(remember);
             var card = Card("Mute shortcut", "Press Ctrl+Alt+M anywhere to mute or unmute the microphone Windows is using. Works while Deskside is open.");
             var on = new CheckBox { Content = "Use Ctrl+Alt+M", IsChecked = settings.MuteShortcut };
             on.Click += delegate
@@ -1070,9 +1151,12 @@ namespace Deskside
             var news = Card("Updates", "New versions come from Deskside's page on GitHub. They install when you open or close Deskside, and never while your camera is on.");
             var state = Text("", "Quiet"); state.Margin = new Thickness(0, 6, 0, 0); AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
             var own = new CheckBox { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
-            own.Click += delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); };
+            RoutedEventHandler ownSet = delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); }; own.Checked += ownSet; own.Unchecked += ownSet;
             var look = Button("Check for updates", false, delegate { CheckForUpdate(false, delegate(string s) { state.Text = s; }); }); look.HorizontalAlignment = HorizontalAlignment.Left;
             news.Children.Add(own); news.Children.Add(look); news.Children.Add(state);
+            var changes = Card("What's new", null); newsCard = (FrameworkElement)changes.Parent; var notes = new StackPanel(); Button open = null;
+            open = Button(newsOpen ? "Hide" : "Show what's new", false, delegate { newsOpen = !newsOpen; open.Content = newsOpen ? "Hide" : "Show what's new"; FillNews(notes); });
+            open.HorizontalAlignment = HorizontalAlignment.Left; changes.Children.Add(open); changes.Children.Add(notes); FillNews(notes);
             Card("About Deskside", null).Children.Add(Text(Look.Credit + ". Version " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3), null));
         }
 
