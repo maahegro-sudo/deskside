@@ -39,7 +39,7 @@ namespace Deskside
         }
         internal static unsafe void Halve(byte[] from, int w, byte[] to, int W, int H)
         {
-            fixed (byte* a = from, b = to) { byte* p = a, q = b; System.Threading.Tasks.Parallel.For(0, H, y => { uint* o = (uint*)(q + (long)y * W * 4), i = (uint*)(p + (long)y * 2 * w * 4); for (int x = 0; x < W; x++) o[x] = i[x * 2]; }); }
+            fixed (byte* a = from, b = to) { byte* p = a, q = b; Rows.For(0, H, y => { uint* o = (uint*)(q + (long)y * W * 4), i = (uint*)(p + (long)y * 2 * w * 4); for (int x = 0; x < W; x++) o[x] = i[x * 2]; }); }
         }
 
         internal static T Wait<T>(IAsyncOperation<T> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(1); return op.GetResults(); }

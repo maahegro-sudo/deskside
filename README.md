@@ -326,7 +326,7 @@ If it isn't listed, close that app completely and open it again.
 
 **An effect plays when I don't want it.** Set that gesture to **Nothing**, or turn off **Play effects when I make a gesture**.
 
-**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC.
+**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC. Hand gestures, Follow my face and anything worn on your head also take some work, so switch off what you don't use.
 
 **Is my picture sent anywhere?** Not by Deskside. Faces and hands are found on your PC, and nothing is saved. Deskside only goes online for updates and their release notes.
 

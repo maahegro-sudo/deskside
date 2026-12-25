@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -104,8 +103,10 @@ namespace Deskside
 
         static int Clamp(double v) { return v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5); }
 
-        public void Apply(byte[] px, int width, int height, Filter f)
+        public unsafe void Apply(byte[] px, int width, int height, Filter f)
         {
+            // Most pictures have no filter at all.
+            bool any = false; foreach (int v in f.Amounts.Values) if (v != 0) { any = true; break; } if (!any) return;
             int count = width * height * 4;
             if (soft == null || soft.Length != count) { soft = new byte[count]; spare = new byte[count]; }
             int pixel = f.Get("pixel"), blur = f.Get("blur"), glow = f.Get("glow");
@@ -131,7 +132,6 @@ namespace Deskside
                     tones[c][i] = Clamp(v);
                 }
             }
-            int[] tb = tones[0], tg = tones[1], tr = tones[2];
             var steps256 = new int[256];
             for (int i = 0; i < 256; i++) steps256[i] = poster > 0 ? Clamp(Math.Round(i / 255.0 * steps) / steps * 255) : i;
 
@@ -144,42 +144,48 @@ namespace Deskside
             if (dark > 0) Vignette(width, height, dark);
             uint frameSeed = seed = seed * 1664525 + 1013904223;
 
-            Parallel.For(0, height, y =>
+            Rows.Blocks(0, height, (from, until) =>
             {
-                uint noise = frameSeed ^ (uint)(y + 1) * 2654435761;
-                for (int i = y * width * 4, n = y * width, end = i + width * 4; i < end; i += 4, n++)
+                // Copies of their own, which are quicker to reach than shared ones.
+                int w = width, glowBy = glowMix, clear = clarity, colour = sat, dull = vibrance, washed = wash, posters = poster, rough = grain; int[] raise = lift, sb = ab, sg = ag, sr = ar, cb = wb, cg = wg, cr = wr, flat = steps256, edge = dark > 0 ? vignette : null;
+                fixed (byte* first = px, blurred = soft) fixed (int* tb = tones[0], tg = tones[1], tr = tones[2])
+                for (int y = from; y < until; y++)
                 {
-                    int b = px[i], g = px[i + 1], r = px[i + 2];
-                    if (glowMix > 0)
+                uint noise = frameSeed ^ (uint)(y + 1) * 2654435761; byte* p = first + (long)y * w * 4, s = blurred + (long)y * w * 4;
+                for (int n = y * w, end = n + w; n < end; n++, p += 4, s += 4)
+                {
+                    int b = p[0], g = p[1], r = p[2];
+                    if (glowBy > 0)
                     {
-                        b += (255 - b) * soft[i] / 255 * glowMix >> 9; g += (255 - g) * soft[i + 1] / 255 * glowMix >> 9; r += (255 - r) * soft[i + 2] / 255 * glowMix >> 9;
+                        b += (255 - b) * s[0] / 255 * glowBy >> 9; g += (255 - g) * s[1] / 255 * glowBy >> 9; r += (255 - r) * s[2] / 255 * glowBy >> 9;
                     }
-                    if (clarity != 0)
+                    if (clear != 0)
                     {
                         // Differences from the surroundings, strongest in the middle tones, so nothing burns out.
-                        int l = (b * 29 + g * 150 + r * 77) >> 8, d = l - ((soft[i] * 29 + soft[i + 1] * 150 + soft[i + 2] * 77) >> 8), mid = 256 - Math.Abs(l - 128) * 3 / 2, by = (d > 70 ? 70 : d < -70 ? -70 : d) * clarity * mid >> 16;
+                        int l = (b * 29 + g * 150 + r * 77) >> 8, d = l - ((s[0] * 29 + s[1] * 150 + s[2] * 77) >> 8), mid = 256 - Math.Abs(l - 128) * 3 / 2, by = (d > 70 ? 70 : d < -70 ? -70 : d) * clear * mid >> 16;
                         b += by; g += by; r += by; b = b < 0 ? 0 : b > 255 ? 255 : b; g = g < 0 ? 0 : g > 255 ? 255 : g; r = r < 0 ? 0 : r > 255 ? 255 : r;
                     }
-                    if (lift != null) { int by = lift[(b * 29 + g * 150 + r * 77) >> 8]; b = b * by >> 10; g = g * by >> 10; r = r * by >> 10; b = b > 255 ? 255 : b; g = g > 255 ? 255 : g; r = r > 255 ? 255 : r; }
+                    if (raise != null) { int by = raise[(b * 29 + g * 150 + r * 77) >> 8]; b = b * by >> 10; g = g * by >> 10; r = r * by >> 10; b = b > 255 ? 255 : b; g = g > 255 ? 255 : g; r = r > 255 ? 255 : r; }
                     b = tb[b]; g = tg[g]; r = tr[r];
                     int grey = (b * 29 + g * 150 + r * 77) >> 8;
-                    if (sat != 256) { b = grey + ((b - grey) * sat >> 8); g = grey + ((g - grey) * sat >> 8); r = grey + ((r - grey) * sat >> 8); }
-                    if (vibrance != 0)
+                    if (colour != 256) { b = grey + ((b - grey) * colour >> 8); g = grey + ((g - grey) * colour >> 8); r = grey + ((r - grey) * colour >> 8); }
+                    if (dull != 0)
                     {
                         // Dull colours change most and skin least.
-                        int hi = r > g ? r : g, lo = r > g ? g : r; if (b > hi) hi = b; if (b < lo) lo = b; int k = (255 - (hi - lo)) * vibrance >> 8; if (r > g && g >= b && vibrance > 0) k = k * 5 >> 3;
+                        int hi = r > g ? r : g, lo = r > g ? g : r; if (b > hi) hi = b; if (b < lo) lo = b; int k = (255 - (hi - lo)) * dull >> 8; if (r > g && g >= b && dull > 0) k = k * 5 >> 3;
                         b = grey + ((b - grey) * (256 + k) >> 8); g = grey + ((g - grey) * (256 + k) >> 8); r = grey + ((r - grey) * (256 + k) >> 8);
                     }
-                    if (ab != null) { b += ab[grey]; g += ag[grey]; r += ar[grey]; }
-                    if (wash > 0) { b += (wb[grey] - b) * wash >> 8; g += (wg[grey] - g) * wash >> 8; r += (wr[grey] - r) * wash >> 8; }
-                    if (poster > 0) { b = steps256[b < 0 ? 0 : b > 255 ? 255 : b]; g = steps256[g < 0 ? 0 : g > 255 ? 255 : g]; r = steps256[r < 0 ? 0 : r > 255 ? 255 : r]; }
-                    if (dark > 0) { int k = vignette[n]; b = b * k >> 8; g = g * k >> 8; r = r * k >> 8; }
-                    if (grain > 0)
+                    if (sb != null) { b += sb[grey]; g += sg[grey]; r += sr[grey]; }
+                    if (washed > 0) { b += (cb[grey] - b) * washed >> 8; g += (cg[grey] - g) * washed >> 8; r += (cr[grey] - r) * washed >> 8; }
+                    if (posters > 0) { b = flat[b < 0 ? 0 : b > 255 ? 255 : b]; g = flat[g < 0 ? 0 : g > 255 ? 255 : g]; r = flat[r < 0 ? 0 : r > 255 ? 255 : r]; }
+                    if (edge != null) { int k = edge[n]; b = b * k >> 8; g = g * k >> 8; r = r * k >> 8; }
+                    if (rough > 0)
                     {
                         noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5;
-                        int e = ((int)(noise & 255) - 128) * grain >> 8; b += e; g += e; r += e;
+                        int e = ((int)(noise & 255) - 128) * rough >> 8; b += e; g += e; r += e;
                     }
-                    px[i] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b); px[i + 1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g); px[i + 2] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r); px[i + 3] = 255;
+                    p[0] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b); p[1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g); p[2] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r); p[3] = 255;
+                }
                 }
             });
         }
@@ -214,7 +220,7 @@ namespace Deskside
         unsafe void Skin(byte[] px, int w, int h, int amount)
         {
             if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Soften(px, smooth, w, h, Math.Max(2, w / 170)); int most = 14 + amount * 22 / 100;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 fixed (byte* a = px, s = smooth)
                 {
@@ -235,7 +241,7 @@ namespace Deskside
         unsafe void Sharpen(byte[] px, int w, int h, int amount)
         {
             if (w < 5 || h < 5) return; if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Buffer.BlockCopy(px, 0, smooth, 0, px.Length); int far = w >= 1600 ? 2 : 1, k = amount * 256 / 90, row = w * 4;
-            Parallel.For(far, h - far, y =>
+            Rows.For(far, h - far, y =>
             {
                 fixed (byte* a = px, s = smooth)
                 {
@@ -276,7 +282,7 @@ namespace Deskside
 
         static void Pixelate(byte[] px, int w, int h, int size)
         {
-            Parallel.For(0, (h + size - 1) / size, by =>
+            Rows.For(0, (h + size - 1) / size, by =>
             {
                 for (int x0 = 0; x0 < w; x0 += size)
                 {
@@ -293,7 +299,7 @@ namespace Deskside
         {
             int by = radius >= 16 ? 4 : radius >= 6 ? 2 : 1; if (by == 1) { Blur(from, to, w, h, radius); return; }
             int W = (w + by - 1) / by, H = (h + by - 1) / by; if (little == null || little.Length != W * H * 4) little = new byte[W * H * 4];
-            Parallel.For(0, H, Y =>
+            Rows.For(0, H, Y =>
             {
                 fixed (byte* a = from, b = little)
                 {
@@ -307,17 +313,19 @@ namespace Deskside
                 }
             });
             Blur(little, little, W, H, Math.Max(1, (radius + by / 2) / by));
-            // Back up to size, blending between neighbours so no blocks show.
-            Parallel.For(0, h, y =>
+            // Back up to size, blending between neighbours so no blocks show. Where each column comes from is the same for every row.
+            var left = new int[w]; var right = new int[w]; var mix = new int[w];
+            for (int x = 0; x < w; x++) { int fx = Math.Max(0, (2 * x + 1) * 128 / by - 128), X = Math.Min(W - 1, fx >> 8); left[x] = X * 4; right[x] = Math.Min(W - 1, X + 1) * 4; mix[x] = fx & 255; }
+            Rows.For(0, h, y =>
             {
-                fixed (byte* a = little, b = to)
+                fixed (byte* a = little, b = to) fixed (int* from0 = left, from1 = right, share = mix)
                 {
-                    int fy = Math.Max(0, (2 * y + 1) * 128 / by - 128), Y = Math.Min(H - 1, fy >> 8), Y2 = Math.Min(H - 1, Y + 1); fy &= 255;
+                    int fy = Math.Max(0, (2 * y + 1) * 128 / by - 128), Y = Math.Min(H - 1, fy >> 8), Y2 = Math.Min(H - 1, Y + 1); fy &= 255; int gy = 256 - fy;
                     byte* up = a + (long)Y * W * 4, low = a + (long)Y2 * W * 4, o = b + (long)y * w * 4;
-                    for (int x = 0; x < w; x++, o += 4)
+                    for (int x = 0, end = w; x < end; x++, o += 4)
                     {
-                        int fx = Math.Max(0, (2 * x + 1) * 128 / by - 128), X = Math.Min(W - 1, fx >> 8), l = X * 4, m = Math.Min(W - 1, X + 1) * 4; fx &= 255;
-                        for (int c = 0; c < 3; c++) o[c] = (byte)(((up[l + c] * (256 - fx) + up[m + c] * fx) * (256 - fy) + (low[l + c] * (256 - fx) + low[m + c] * fx) * fy + 32768) >> 16);
+                        int fx = share[x], gx = 256 - fx; byte* p = up + from0[x], q = up + from1[x], r = low + from0[x], s = low + from1[x];
+                        o[0] = (byte)(((p[0] * gx + q[0] * fx) * gy + (r[0] * gx + s[0] * fx) * fy + 32768) >> 16); o[1] = (byte)(((p[1] * gx + q[1] * fx) * gy + (r[1] * gx + s[1] * fx) * fy + 32768) >> 16); o[2] = (byte)(((p[2] * gx + q[2] * fx) * gy + (r[2] * gx + s[2] * fx) * fy + 32768) >> 16);
                         o[3] = 255;
                     }
                 }
@@ -331,22 +339,45 @@ namespace Deskside
             for (int pass = 0; pass < 2; pass++)
             {
                 byte[] a = pass == 0 ? from : to;
-                Parallel.For(0, h, y => Line(a, spare, y * w * 4, 4, w, radius));
-                Parallel.For(0, w, x => Line(spare, to, x * 4, w * 4, h, radius));
+                Rows.For(0, h, y => Across(a, spare, w, y, radius));
+                Rows.Blocks(0, w, (x0, x1) => Down(spare, to, w, h, x0, x1, radius));
             }
         }
 
-        static void Line(byte[] from, byte[] to, int start, int step, int n, int radius)
+        // Dividing by the same number over and over is quicker as a multiplication; it's exact for sums this small.
+        static ulong Share(int size) { return (1UL << 40) / (ulong)size + 1; }
+
+        static unsafe void Across(byte[] from, byte[] to, int w, int y, int radius)
         {
-            int size = radius * 2 + 1;
-            for (int c = 0; c < 3; c++)
+            ulong share = Share(radius * 2 + 1);
+            fixed (byte* f = from, t = to)
             {
-                int o = start + c, sum = 0;
-                for (int k = -radius; k <= radius; k++) sum += from[o + Math.Max(0, Math.Min(n - 1, k)) * step];
-                for (int k = 0; k < n; k++)
+                byte* a = f + (long)y * w * 4, o = t + (long)y * w * 4, last = a + (w - 1) * 4; uint b = 0, g = 0, r = 0;
+                for (int k = -radius; k <= radius; k++) { byte* p = a + Math.Max(0, Math.Min(w - 1, k)) * 4; b += p[0]; g += p[1]; r += p[2]; }
+                for (int x = 0; x < w; x++, o += 4)
                 {
-                    to[o + k * step] = (byte)(sum / size);
-                    sum += from[o + Math.Min(n - 1, k + radius + 1) * step] - from[o + Math.Max(0, k - radius) * step];
+                    o[0] = (byte)(b * share >> 40); o[1] = (byte)(g * share >> 40); o[2] = (byte)(r * share >> 40);
+                    byte* n = x + radius + 1 < w ? a + (x + radius + 1) * 4 : last, p = x > radius ? a + (x - radius) * 4 : a; b += (uint)(n[0] - p[0]); g += (uint)(n[1] - p[1]); r += (uint)(n[2] - p[2]);
+                }
+            }
+        }
+
+        // Several columns side by side, row after row, because memory is read quickest in that order.
+        static unsafe void Down(byte[] from, byte[] to, int w, int h, int x0, int x1, int radius)
+        {
+            ulong share = Share(radius * 2 + 1); int wide = (x1 - x0) * 4, row = w * 4; var sums = new uint[wide];
+            fixed (byte* f = from, t = to) fixed (uint* sum = sums)
+            {
+                byte* a = f + x0 * 4, o = t + x0 * 4;
+                for (int k = -radius; k <= radius; k++) { byte* p = a + (long)Math.Max(0, Math.Min(h - 1, k)) * row; for (int i = 0; i < wide; i++) sum[i] += p[i]; }
+                for (int y = 0; y < h; y++, o += row)
+                {
+                    byte* n = a + (long)Math.Min(h - 1, y + radius + 1) * row, p = a + (long)Math.Max(0, y - radius) * row;
+                    for (int i = 0; i < wide; i += 4)
+                    {
+                        o[i] = (byte)(sum[i] * share >> 40); o[i + 1] = (byte)(sum[i + 1] * share >> 40); o[i + 2] = (byte)(sum[i + 2] * share >> 40);
+                        sum[i] += (uint)(n[i] - p[i]); sum[i + 1] += (uint)(n[i + 1] - p[i + 1]); sum[i + 2] += (uint)(n[i + 2] - p[i + 2]);
+                    }
                 }
             }
         }

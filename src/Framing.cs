@@ -1,6 +1,5 @@
 // Which part of the picture is shown: how far zoomed in, and where the middle is (0 to 1 across and down).
 using System;
-using System.Runtime.InteropServices;
 
 namespace Deskside
 {
@@ -34,11 +33,35 @@ namespace Deskside
 
         public Framing Checked() { return double.IsNaN(Zoom + X + Y) ? new Framing() : At(Zoom, X, Y); }
 
-        public void Apply(byte[] from, byte[] to, int width, int height)
+        // Fills the whole picture with the part that's shown. The same as Scaler, but that part is never outside the picture, which saves checks on every frame.
+        public unsafe void Apply(byte[] from, byte[] to, int width, int height)
         {
-            var a = GCHandle.Alloc(from, GCHandleType.Pinned); var b = GCHandle.Alloc(to, GCHandleType.Pinned);
-            try { Scaler.Draw(a.AddrOfPinnedObject(), width, height, (X - 0.5 / Zoom) * width, (Y - 0.5 / Zoom) * height, width / Zoom, height / Zoom, b.AddrOfPinnedObject(), width, height); }
-            finally { a.Free(); b.Free(); }
+            double left = (X - 0.5 / Zoom) * width, top = (Y - 0.5 / Zoom) * height, step = width / Zoom / width, down = height / Zoom / height; var near = new int[width]; var share = new int[width];
+            for (int i = 0; i < width; i++) { double at = Math.Max(0, Math.Min(width - 1, left + (i + 0.5) * step - 0.5)); int whole = (int)at, mix = (int)((at - whole) * 256); if (whole >= width - 1) { whole = width - 2; mix = 256; } near[i] = whole; share[i] = mix; }
+            Rows.For(0, height, y =>
+            {
+                double at = Math.Max(0, Math.Min(height - 1, top + (y + 0.5) * down - 0.5)); int whole = (int)at;
+                fixed (byte* source = from, target = to) fixed (int* place = near, mix = share)
+                    Line((uint*)source + (long)whole * width, (uint*)source + (long)Math.Min(height - 1, whole + 1) * width, (uint*)target + (long)y * width, place, mix, width, (uint)((at - whole) * 256));
+            });
+        }
+
+        // Blue and red are worked out together, far enough apart in one large number not to touch.
+        static unsafe void Line(uint* a, uint* b, uint* to, int* place, int* mix, int width, uint low)
+        {
+            uint up = 256 - low; const ulong Sides = 0x000000FF000000FF; int last = -1; ulong s0 = 0, s1 = 0; uint g0 = 0, g1 = 0;
+            for (int i = 0; i < width; i++)
+            {
+                int x = place[i];
+                if (x != last)
+                {
+                    // Zoomed in, several pixels in a row come from the same two, so those are mixed from top to bottom only once.
+                    uint c = a[x], d = b[x], e = a[x + 1], f = b[x + 1]; last = x;
+                    s0 = ((c | (ulong)c << 16) & Sides) * up + ((d | (ulong)d << 16) & Sides) * low; g0 = (c >> 8 & 255) * up + (d >> 8 & 255) * low; s1 = ((e | (ulong)e << 16) & Sides) * up + ((f | (ulong)f << 16) & Sides) * low; g1 = (e >> 8 & 255) * up + (f >> 8 & 255) * low;
+                }
+                uint m = (uint)mix[i], n = 256 - m; ulong s = s0 * n + s1 * m; uint g = g0 * n + g1 * m;
+                to[i] = 0xFF000000 | (uint)(s >> 16) & 255 | g >> 8 & 0xFF00 | (uint)(s >> 32) & 0xFF0000;
+            }
         }
     }
 }

@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -38,7 +37,7 @@ namespace Deskside
             if (!t.Moves) { from = null; part = null; mapped = null; return false; }
             string key = w + "x" + h + " " + t.Get("straighten") + " " + t.Get("bend") + " " + t.Get("rotate") + " " + t.Get("shape"); if (key != mapped) { Map(w, h, t); mapped = key; }
             int[] f = from; ushort[] p = part;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 fixed (byte* a = px, o = to) fixed (int* at = f) fixed (ushort* k = p)
                 {
@@ -62,7 +61,7 @@ namespace Deskside
             double shape = t.Shape, kw = bw, kh = bh; if (shape > 0) { if (kw / kh > shape) kw = kh * shape; else kh = kw / shape; }
             // Zooms in just enough to leave no empty corners.
             double lean = t.Get("straighten") * 0.5 * Math.PI / 180, c = Math.Cos(lean), s = Math.Sin(lean), zoom = Math.Max(1, Math.Max((kw * Math.Abs(c) + kh * Math.Abs(s)) / bw, (kw * Math.Abs(s) + kh * Math.Abs(c)) / bh)), k = t.Get("bend") * 0.0032, half = (w * w + h * h) / 4.0, edge = 1 - k * w * w / (4 * half);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, n = y * w; x < w; x++, n++)
                 {
@@ -81,7 +80,7 @@ namespace Deskside
         {
             if (amount <= 0) { before = null; return; }
             bool first = before == null || before.Length != px.Length; if (first) before = new ushort[px.Length]; int most = 110 + amount * 110 / 100, still = 10 + amount * 14 / 100, moves = still + 14 + amount * 12 / 100; ushort[] old = before;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 fixed (byte* a = px) fixed (ushort* b = old)
                 {
@@ -119,7 +118,7 @@ namespace Deskside
             }
             if (weight == 0) return; double mean = Math.Max(4, Math.Min(250, sum / weight)) / 255, want = Math.Max(0.5, Math.Min(1.35, Math.Log(0.46) / Math.Log(mean))); bend += (want - bend) * (1 - Math.Exp(-Math.Min(0.2, seconds) * 1.6)); if (Math.Abs(bend - 1) < 0.01) return;
             for (int i = 0; i < 256; i++) curve[i] = (byte)(255 * Math.Pow(i / 255.0, bend) + 0.5); byte[] c = curve;
-            Parallel.For(0, h, y => { fixed (byte* a = px, m = c) { byte* p = a + (long)y * w * 4; for (int x = 0; x < w; x++, p += 4) { p[0] = m[p[0]]; p[1] = m[p[1]]; p[2] = m[p[2]]; } } });
+            Rows.For(0, h, y => { fixed (byte* a = px, m = c) { byte* p = a + (long)y * w * 4; for (int x = 0; x < w; x++, p += 4) { p[0] = m[p[0]]; p[1] = m[p[1]]; p[2] = m[p[2]]; } } });
         }
     }
 }

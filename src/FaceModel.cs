@@ -26,7 +26,7 @@ namespace Deskside
             byte[] bytes; using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream("yunet.onnx")) using (var to = new MemoryStream()) { from.CopyTo(to); bytes = to.ToArray(); }
             var store = new InMemoryRandomAccessStream(); var writer = new DataWriter(store); writer.WriteBytes(bytes); FaceFinder.Wait(writer.StoreAsync()); writer.DetachStream(); store.Seek(0);
             model = LearningModel.LoadFromStream(RandomAccessStreamReference.CreateFromStream(store));
-            session = new LearningModelSession(model, new LearningModelDevice(LearningModelDeviceKind.Cpu));
+            session = Models.Start(model, 2);
         }
 
         // Looks at one square part of the picture: its middle, how wide, and how far it's turned to set a leaning head upright. It may reach past the edges.

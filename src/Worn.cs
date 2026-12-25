@@ -1,6 +1,5 @@
 // Things that follow the head: hats, glasses, animal faces and so on. Everything grows, leans, nods and turns with it, also side on.
 using System;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -103,7 +102,7 @@ namespace Deskside
                     px[i] = Top((px[i] * keep >> 16) + ((b >> 8) * k >> 8)); px[i + 1] = Top((px[i + 1] * keep >> 16) + ((g >> 8) * k >> 8)); px[i + 2] = Top((px[i + 2] * keep >> 16) + ((r >> 8) * k >> 8));
                 }
             };
-            if ((long)(bx - ax) * (by - ay) > 20000) Parallel.For(ay, by + 1, line); else for (int y = ay; y <= by; y++) line(y);
+            if ((long)(bx - ax) * (by - ay) > 20000) Rows.For(ay, by + 1, line); else for (int y = ay; y <= by; y++) line(y);
         }
         // One smoothly read spot of a drawing, added to the sums.
         static void Pick(Sprite s, double u, double v, ref int a, ref int r, ref int g, ref int b)
@@ -260,7 +259,7 @@ namespace Deskside
                     int p = (int)(d * d * power * 256); px[i] = Top(px[i] + (cb * p >> 8)); px[i + 1] = Top(px[i + 1] + (cg * p >> 8)); px[i + 2] = Top(px[i + 2] + (cr * p >> 8));
                 }
             };
-            if (end - top > 64) Parallel.For(top, end, line); else for (int y = top; y < end; y++) line(y);
+            if (end - top > 64) Rows.For(top, end, line); else for (int y = top; y < end; y++) line(y);
         }
     }
 }

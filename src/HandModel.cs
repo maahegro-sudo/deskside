@@ -25,7 +25,7 @@ namespace Deskside
         [MethodImpl(MethodImplOptions.NoInlining)]
         public HandModel()
         {
-            palm = Load("palm.onnx"); hand = Load("hand.onnx"); var cpu = new LearningModelDevice(LearningModelDeviceKind.Cpu); palms = new LearningModelSession(palm, cpu); hands = new LearningModelSession(hand, cpu);
+            palm = Load("palm.onnx"); hand = Load("hand.onnx"); palms = Models.Start(palm, 2); hands = Models.Start(hand, 2);
             int k = 0; foreach (var grid in new[] { new[] { 24, 2 }, new[] { 12, 6 } }) for (int y = 0; y < grid[0]; y++) for (int x = 0; x < grid[0]; x++) for (int i = 0; i < grid[1]; i++, k++) { anchorX[k] = (x + 0.5) / grid[0]; anchorY[k] = (y + 0.5) / grid[0]; }
         }
 

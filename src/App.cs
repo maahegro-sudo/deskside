@@ -213,7 +213,7 @@ namespace Deskside
                 ((HwndSource)PresentationSource.FromVisual(this)).AddHook(OnMessage);
                 if (settings.MuteShortcut && !SetShortcut(true)) Say("Ctrl+Alt+M is already used by another app, so the mute shortcut is off.");
             };
-            StateChanged += delegate { fast.IsEnabled = IsVisible && WindowState != WindowState.Minimized; };
+            StateChanged += delegate { fast.IsEnabled = IsVisible && WindowState != WindowState.Minimized; if (looked != null) looked(); };
             IsVisibleChanged += delegate { fast.IsEnabled = IsVisible && WindowState != WindowState.Minimized; };
             Closed += delegate { if (saveSoon.IsEnabled) Try(settings.Save); Leave(); DropAside(); if (pipe != null) pipe.Dispose(); SetShortcut(false); };
             if (problem != null) Say(problem);
@@ -606,7 +606,7 @@ namespace Deskside
         // ---- webcams that other apps ask for
 
         Dictionary<string, int> entries = new Dictionary<string, int>(); readonly Dictionary<int, int> asked = new Dictionary<int, int>(); readonly DispatcherTimer listen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-        Action begin, end; string beganFor; int unasked;
+        Action begin, end, looked; string beganFor; int unasked;
 
         void ShareCameras()
         {
@@ -883,7 +883,7 @@ namespace Deskside
             var modes = cam.Modes(); VideoMode quality; settings.Quality.TryGetValue(cam.Id, out quality);
             var usual = modes.OrderBy(m => Math.Abs(m.Height - 720) * 100 + Math.Abs(m.Fps - 30)).FirstOrDefault(); Action<VideoMode> pick = null;
             if (!modes.Any(m => m.Same(quality))) quality = usual;
-            CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null;
+            CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null; bool watched = true;
             var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); view.Children.Add(status);
             Action<bool> track = null; bool faceTold = false, handTold = false;
             int counted = 0, slowFor = 0; var meter = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; var since = new System.Diagnostics.Stopwatch();
@@ -907,6 +907,9 @@ namespace Deskside
                 framing = f; if (preview != null) preview.Framing = f;
                 settings.Framings[cam.Id] = f; saveSoon.Stop(); saveSoon.Start(); showZoom();
             };
+            // Whether the picture is on screen, here or in its own window.
+            Action look = null; look = delegate { looked = look; watched = picture.IsVisible && WindowState != WindowState.Minimized || popped != null && popped.IsVisible && popout != null && popout.WindowState != WindowState.Minimized; };
+            picture.IsVisibleChanged += delegate { look(); };
             Action<Image, bool> grab = delegate(Image image, bool wheelAlone)
             {
                 bool held = false, moved = false; Point from = new Point(); Framing began = null;
@@ -987,12 +990,14 @@ namespace Deskside
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
                     p.FrameReady = delegate(byte[] pixels)
                     {
+                        // Nothing to draw while nobody can see it; other apps still get every picture.
+                        if (!watched) return;
                         // Skip a frame rather than queue up if the window is still drawing the last one.
                         if (System.Threading.Interlocked.Exchange(ref busy, 1) == 1) return;
                         Buffer.BlockCopy(pixels, 0, shown, 0, shown.Length);
                         Dispatcher.BeginInvoke((Action)delegate { b.WritePixels(new Int32Rect(0, 0, p.Width, p.Height), shown, p.Width * 4, 0); System.Threading.Interlocked.Exchange(ref busy, 0); });
                     };
-                    picture.Source = b; thirds.Source = Thirds(p.Width, p.Height); frame.Child = seen; if (popped != null) popped.Source = b;
+                    picture.Source = b; thirds.Source = Thirds(p.Width, p.Height); frame.Child = seen; if (popped != null) popped.Source = b; look();
                     if (settings.FollowFace) track(true);
                     p.Run(); counted = 0; slowFor = 0; since.Restart(); meter.Start(); toggle.Content = "Turn off preview"; ready(true);
                     live = p; liveId = "cam:" + cam.Id; end = stop; beganFor = null; EffectKeys(settings.EffectShortcuts);
@@ -1013,7 +1018,7 @@ namespace Deskside
             {
                 if (popout != null) { popout.Activate(); return; }
                 popout = new Window { Title = "Deskside camera", Width = 800, Height = 640, Background = Brushes.Black, Content = popped = new Image { Source = bitmap, Stretch = Stretch.Uniform } };
-                Look.Frame(popout); grab(popped, true);
+                Look.Frame(popout); grab(popped, true); popped.IsVisibleChanged += delegate { look(); }; popout.StateChanged += delegate { look(); };
                 popout.Closed += delegate { popout = null; popped = null; };
                 popout.Show();
             });
@@ -1712,6 +1717,17 @@ namespace Deskside
                     if (a.SequenceEqual(b)) return x.Key + " " + v + " did nothing";
                 }
                 return null;
+            });
+            check("rows: every one is done exactly once", delegate
+            {
+                foreach (int many in new[] { 1, 2, 7, 97, 1000, 2161 }) { var done = new int[many + 3]; Rows.For(3, many + 3, y => System.Threading.Interlocked.Increment(ref done[y])); if (done.Take(3).Any(d => d != 0) || done.Skip(3).Any(d => d != 1)) return many + " rows"; }
+                Rows.For(5, 5, y => { throw new Exception("ran for nothing"); }); return null;
+            });
+            check("zoom: matches the other way of working it out", delegate
+            {
+                var one = new byte[card.Length]; var two = new byte[card.Length]; var a = System.Runtime.InteropServices.GCHandle.Alloc(card, System.Runtime.InteropServices.GCHandleType.Pinned); var b = System.Runtime.InteropServices.GCHandle.Alloc(two, System.Runtime.InteropServices.GCHandleType.Pinned);
+                try { foreach (var f in new[] { new Framing(), new Framing().ZoomTo(1.3, 0, 0), new Framing().ZoomTo(2.77, 1, 1), new Framing().ZoomTo(4, 0.4, 0.7) }) { f.Apply(card, one, w, h); Scaler.Draw(a.AddrOfPinnedObject(), w, h, (f.X - 0.5 / f.Zoom) * w, (f.Y - 0.5 / f.Zoom) * h, w / f.Zoom, h / f.Zoom, b.AddrOfPinnedObject(), w, h); if (!one.SequenceEqual(two)) return "different at " + f.Zoom; } }
+                finally { a.Free(); b.Free(); } return null;
             });
             check("flip and mirror", delegate
             {

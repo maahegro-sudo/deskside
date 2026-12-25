@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -149,7 +148,7 @@ namespace Deskside
         void Trails(double t)
         {
             if (trail == null) { trail = (byte[])px.Clone(); return; }
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int i = y * w * 4, end = i + w * 4; i < end; i++)
                 {
@@ -164,7 +163,7 @@ namespace Deskside
         {
             Buffer.BlockCopy(px, 0, copy, 0, px.Length);
             int row = w * 4; double turn = t * 0.6;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 double p = turn + y * 3.0 / h;
                 int b = (int)(150 + 105 * Math.Sin(p)), g = (int)(150 + 105 * Math.Sin(p + 2.1)), r = (int)(150 + 105 * Math.Sin(p + 4.2));
@@ -187,7 +186,7 @@ namespace Deskside
             var across = new int[h]; var down = new int[w];
             for (int y = 0; y < h; y++) across[y] = (int)(Math.Sin(y * 18.0 / h + t * 2.4) * size);
             for (int x = 0; x < w; x++) down[x] = (int)(Math.Sin(x * 18.0 / h + t * 1.9) * size);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
                     Take(i, Math.Max(0, Math.Min(w - 1, x + across[y])), Math.Max(0, Math.Min(h - 1, y + down[x])));
@@ -212,7 +211,7 @@ namespace Deskside
                 }
             }
             int spin = (int)(t * 0.15 / (2 * Math.PI) * steps); float mx = (float)cx, my = (float)cy;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, n = y * w, i = n * 4; x < w; x++, n++, i += 4)
                 {
@@ -226,7 +225,7 @@ namespace Deskside
         void Polar()
         {
             var a = new ushort[w * h]; far = new float[w * h]; shapeWidth = w;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0; x < w; x++)
                 {
@@ -243,7 +242,7 @@ namespace Deskside
             Buffer.BlockCopy(px, 0, copy, 0, px.Length);
             int beat = (int)(t / 1.6); bool slip = t % 1.6 < 0.45; int step = (int)(t * 12);
             int split = Math.Max(2, w / (slip ? 70 : 220)), band = Math.Max(4, h / 24);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 int k = y / band, move = slip && Rand(beat, k, 5) > 0.6 ? (int)((Rand(step, k, 6) - 0.5) * w * 0.16) : 0;
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -258,7 +257,7 @@ namespace Deskside
         {
             if (rim == null || rimWidth != w || rim.Length != w * h) Rim();
             int line = Math.Max(2, h / 180); double roll = t * 0.12 % 1.0;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 double d = Math.Abs(y / (double)h - roll); d = Math.Min(d, 1 - d);
                 int k = (y / line % 2 == 0 ? 256 : 176) + (int)(Math.Max(0, 0.12 - d) * 260);
@@ -275,7 +274,7 @@ namespace Deskside
         void Rim()
         {
             var made = new short[w * h];
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0; x < w; x++)
                 {

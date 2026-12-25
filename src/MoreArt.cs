@@ -223,7 +223,7 @@ namespace Deskside
                 box[n, 0] = (int)Math.Max(0, x0 * h + hitX - 2); box[n, 1] = (int)Math.Max(0, y0 * h + hitY - 2); box[n, 2] = (int)Math.Min(w - 1, x1 * h + hitX + 2); box[n, 3] = (int)Math.Min(h - 1, y1 * h + hitY + 2);
             }
             var map = new int[w * h];
-            System.Threading.Tasks.Parallel.For(0, h, py =>
+            Rows.For(0, h, py =>
             {
                 for (int n = all - 1; n >= 0; n--)
                 {

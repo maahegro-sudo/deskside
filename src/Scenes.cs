@@ -1,7 +1,6 @@
 // The decorations and picture styles among the special effects. Drawn over each picture, from artwork made in Art.cs.
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -41,23 +40,27 @@ namespace Deskside
                     px[i] = Top((px[i] * keep >> 16) + ((b >> 8) * solid >> 8)); px[i + 1] = Top((px[i + 1] * keep >> 16) + ((g >> 8) * solid >> 8)); px[i + 2] = Top((px[i + 2] * keep >> 16) + ((r >> 8) * solid >> 8));
                 }
             };
-            if ((long)(x1 - x0) * (y1 - y0) > 30000) Parallel.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
+            if ((long)(x1 - x0) * (y1 - y0) > 30000) Rows.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
         }
 
         static void Mix(int p, int k, ref int a, ref int r, ref int g, ref int b) { a += (int)((uint)p >> 24) * k; r += (p >> 16 & 255) * k; g += (p >> 8 & 255) * k; b += (p & 255) * k; }
         static byte Top(int v) { return (byte)(v > 255 ? 255 : v); }
 
         // A picture as big as the frame.
-        void Cover(Sprite s, double alpha = 1)
+        unsafe void Cover(Sprite s, double alpha = 1)
         {
             int solid = (int)(alpha * 256);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
-                for (int n = y * w, i = n * 4, end = n + w; n < end; n++, i += 4)
+                fixed (byte* a = px) fixed (int* from = s.Px)
                 {
-                    int p = s.Px[n]; if (p == 0) continue;
-                    int keep = 65536 - (int)((uint)p >> 24) * solid * 257 / 256;
-                    px[i] = Top((px[i] * keep >> 16) + ((p & 255) * solid >> 8)); px[i + 1] = Top((px[i + 1] * keep >> 16) + ((p >> 8 & 255) * solid >> 8)); px[i + 2] = Top((px[i + 2] * keep >> 16) + ((p >> 16 & 255) * solid >> 8));
+                    byte* q = a + (long)y * w * 4; int many = solid;
+                    for (int* at = from + (long)y * w, end = at + w; at < end; at++, q += 4)
+                    {
+                        int p = *at; if (p == 0) continue;
+                        int keep = 65536 - (int)((uint)p >> 24) * many * 257 / 256;
+                        q[0] = Top((q[0] * keep >> 16) + ((p & 255) * many >> 8)); q[1] = Top((q[1] * keep >> 16) + ((p >> 8 & 255) * many >> 8)); q[2] = Top((q[2] * keep >> 16) + ((p >> 16 & 255) * many >> 8));
+                    }
                 }
             });
         }
@@ -78,27 +81,33 @@ namespace Deskside
                     px[i] += (byte)Math.Min(255 - px[i], (255 - px[i]) * (cb * k >> 8) / 255); px[i + 1] += (byte)Math.Min(255 - px[i + 1], (255 - px[i + 1]) * (cg * k >> 8) / 255); px[i + 2] += (byte)Math.Min(255 - px[i + 2], (255 - px[i + 2]) * (cr * k >> 8) / 255);
                 }
             };
-            if ((long)(x1 - x0) * (y1 - y0) > 30000) Parallel.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
+            if ((long)(x1 - x0) * (y1 - y0) > 30000) Rows.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
         }
 
         // Large soft light, worked out on a coarse grid and smoothed. x runs to the picture's width over its height, y to 1; the result is blue, green, red from 0 to 255.
         delegate void Tint(double x, double y, float[] to, int at);
-        float[] veil;
-        void Veil(int cell, Tint tint)
+        float[] veil, along;
+        unsafe void Veil(int cell, Tint tint)
         {
             int gw = w / cell + 2, gh = h / cell + 2; if (veil == null || veil.Length < gw * gh * 3) veil = new float[gw * gh * 3]; var v = veil;
-            Parallel.For(0, gh, y => { for (int x = 0; x < gw; x++) tint(x * cell / (double)h, y * cell / (double)h, v, (y * gw + x) * 3); });
-            Parallel.For(0, h, y =>
+            Rows.For(0, gh, y => { for (int x = 0; x < gw; x++) tint(x * cell / (double)h, y * cell / (double)h, v, (y * gw + x) * 3); });
+            // How far along its square of the grid each pixel is.
+            if (along == null || along.Length != cell) { along = new float[cell]; for (int i = 0; i < cell; i++) along[i] = i / (float)cell; } var steps = along; var into = px; int wide = w;
+            Rows.For(0, h, y =>
             {
-                int gy = y / cell; float fy = (y % cell) / (float)cell; int above = gy * gw * 3, below = above + gw * 3;
-                for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
+                int gy = y / cell; float fy = (y % cell) / (float)cell;
+                fixed (byte* first = into) fixed (float* grid = v, step = steps)
                 {
-                    int g = x / cell * 3; float fx = (x % cell) / (float)cell;
-                    for (int c = 0; c < 3; c++)
+                    float* up = grid + gy * gw * 3, low = up + gw * 3; byte* o = first + (long)y * wide * 4;
+                    for (int x = 0; x < wide; x += cell, up += 3, low += 3)
                     {
-                        float p = v[above + g + c], q = v[below + g + c]; p += (v[above + g + 3 + c] - p) * fx; q += (v[below + g + 3 + c] - q) * fx;
-                        int light = (int)(p + (q - p) * fy); if (light <= 0) continue; if (light > 255) light = 255;
-                        px[i + c] = (byte)(px[i + c] + (255 - px[i + c]) * light / 255);
+                        int many = Math.Min(cell, wide - x);
+                        for (int c = 0; c < 3; c++)
+                        {
+                            float p0 = up[c], p1 = up[c + 3], q0 = low[c], q1 = low[c + 3]; if (p0 < 1 && p1 < 1 && q0 < 1 && q1 < 1) continue;   // too dark to show
+                            byte* q = o + x * 4 + c;
+                            for (int k = 0; k < many; k++, q += 4) { float a = p0 + (p1 - p0) * step[k], b = q0 + (q1 - q0) * step[k]; int light = (int)(a + (b - a) * fy); if (light <= 0) continue; if (light > 255) light = 255; *q = (byte)(*q + (255 - *q) * light / 255); }
+                        }
                     }
                 }
             });
@@ -107,7 +116,7 @@ namespace Deskside
         // Smooth, wandering values from 0 to 1.
         static double Drift(double x, double y, double t) { return 0.5 + 0.25 * (Math.Sin(x * 1.7 + t) + Math.Sin(y * 2.3 - t * 0.8 + 1.7) * 0.6 + Math.Sin((x + y) * 1.1 + t * 0.6) * 0.4); }
 
-        void Darken(double by) { int k = (int)((1 - by) * 256); Parallel.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i++) px[i] = (byte)(px[i] * k >> 8); }); }
+        unsafe void Darken(double by) { int k = (int)((1 - by) * 256); Rows.For(0, h, y => { fixed (byte* a = px) for (byte* p = a + (long)y * w * 4, end = p + w * 4; p < end; p++) *p = (byte)(*p * k >> 8); }); }
 
         // Things that fall, drift and come round again. Calls draw with number, x, y (in pixels) and depth (0 far, 1 near).
         void Falling(int seed, int count, double t, double slow, double quick, double sway, Action<int, double, double, double> draw)
@@ -258,7 +267,7 @@ namespace Deskside
         void Underwater(double t)
         {
             // Everything turns blue-green, red most of all, as it does under water.
-            Parallel.For(0, h, y => { int r = 150 - 60 * y / h; for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { px[i] = (byte)(px[i] * 7 / 8 + 26); px[i + 1] = (byte)(px[i + 1] * 7 / 8 + 14); px[i + 2] = (byte)(px[i + 2] * r >> 8); } });
+            Rows.For(0, h, y => { int r = 150 - 60 * y / h; for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { px[i] = (byte)(px[i] * 7 / 8 + 26); px[i + 1] = (byte)(px[i + 1] * 7 / 8 + 14); px[i + 2] = (byte)(px[i + 2] * r >> 8); } });
             Veil(4, delegate(double x, double y, float[] to, int at)
             {
                 // Bright lines where several slow waves meet.
@@ -361,7 +370,7 @@ namespace Deskside
         void NeonFrame(double t)
         {
             double inset = h * 0.035, round = h * 0.06, line = h * 0.0042, soft = h * 0.05;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 double ey = Math.Min(y, h - 1 - y); bool all = ey < inset + round + soft;
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -401,9 +410,9 @@ namespace Deskside
 
         void CodeRain(double t)
         {
-            Parallel.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { int g = (px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8; px[i] = (byte)(g * 60 >> 8); px[i + 1] = (byte)(g * 120 >> 8); px[i + 2] = (byte)(g * 45 >> 8); } });
+            Rows.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { int g = (px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8; px[i] = (byte)(g * 60 >> 8); px[i + 1] = (byte)(g * 120 >> 8); px[i + 2] = (byte)(g * 45 >> 8); } });
             int cell = Math.Max(4, h / 34), rows = h / cell + 1, columns = w / cell + 1; var signs = new Sprite[Art.Signs]; for (int i = 0; i < signs.Length; i++) signs[i] = art.Sign(i, cell);
-            Parallel.For(0, columns, c =>
+            Rows.For(0, columns, c =>
             {
                 double speed = 5 + Rand(181, c, 1) * 9; int length = 8 + (int)(Rand(181, c, 2) * 16), gap = rows + length + (int)(Rand(181, c, 3) * 14); int head = (int)(t * speed + Rand(181, c, 4) * gap) % gap;
                 for (int k = 0; k < length; k++)
@@ -428,14 +437,14 @@ namespace Deskside
         }
         static readonly int[] heat = Ramp(0x06051F, 0x2A0A66, 0x8A1383, 0xD8343F, 0xF98A1C, 0xFFD84A, 0xFFFFE8), holo = Ramp(0x020A1C, 0x0B3C78, 0x1E9BD8, 0x7DE6FF, 0xE6FDFF), night = Ramp(0x000A02, 0x0A4A18, 0x2FBF45, 0x9BFF9E, 0xEFFFEA);
 
-        void Recolour(int[] ramp, double gain) { int k = (int)(gain * 256); Parallel.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { int c = ramp[Math.Min(255, Grey(px, i) * k >> 8)]; px[i] = (byte)c; px[i + 1] = (byte)(c >> 8); px[i + 2] = (byte)(c >> 16); } }); }
+        void Recolour(int[] ramp, double gain) { int k = (int)(gain * 256); Rows.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { int c = ramp[Math.Min(255, Grey(px, i) * k >> 8)]; px[i] = (byte)c; px[i + 1] = (byte)(c >> 8); px[i + 2] = (byte)(c >> 16); } }); }
 
         void Thermal(double t) { Recolour(heat, 1.08); }
 
         void NightVision(double t)
         {
             Recolour(night, 1.35); uint now = (uint)(t * 24) * 2654435761; double rx = w * 0.5, ry = h * 0.5, reach = h * 0.66;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 uint noise = now ^ (uint)(y + 1) * 1664525; double dy = y - ry; int line = y / Math.Max(1, h / 360) % 2 == 0 ? 256 : 226;
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -449,7 +458,7 @@ namespace Deskside
         void Hologram(double t)
         {
             Buffer.BlockCopy(px, 0, copy, 0, px.Length); int split = Math.Max(1, w / 260), line = Math.Max(2, h / 240); double sweep = t * 0.17 % 1.3 - 0.15;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 double near = Math.Max(0, 1 - Math.Abs(y / (double)h - sweep) * 9); int slip = (int)(Math.Sin(y * 0.02 + t * 2) * split * 0.8 + near * split * 3), k = (y / line % 2 == 0 ? 256 : 172) + (int)(near * 90);
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -463,7 +472,7 @@ namespace Deskside
         void Vhs(double t)
         {
             Buffer.BlockCopy(px, 0, copy, 0, px.Length); int step = (int)(t * 15), smear = Math.Max(2, w / 150); double roll = 1.15 - t * 0.09 % 1.3; uint now = (uint)step * 2654435761;
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 double v = y / (double)h, near = Math.Max(0, 1 - Math.Abs(v - roll) * 16), foot = Math.Max(0, v - 0.955) * 22; int wob = (int)(Math.Sin(y * 0.013 + t * 1.7) * w / 900.0 + (Rand(step, y / 3, 1) - 0.5) * (near * w * 0.018 + foot * w * 0.05)); uint noise = now ^ (uint)(y + 7) * 1664525;
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -480,7 +489,7 @@ namespace Deskside
         void Sketch(double t)
         {
             Buffer.BlockCopy(px, 0, copy, 0, px.Length); int row = w * 4, far = Math.Max(1, h / 720), hatch = Math.Max(5, h / 110);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, i = y * row; x < w; x++, i += 4)
                 {
@@ -495,7 +504,7 @@ namespace Deskside
         void ComicDots(double t)
         {
             Buffer.BlockCopy(px, 0, copy, 0, px.Length); int cell = Math.Max(4, h / 100), far = Math.Max(1, h / 540);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
                 {
@@ -506,7 +515,7 @@ namespace Deskside
             });
         }
 
-        void MirrorHalves(double t) { Parallel.For(0, h, y => { for (int x = (w + 1) / 2, i = (y * w + x) * 4, o = (y * w + w - 1 - x) * 4; x < w; x++, i += 4, o -= 4) { px[i] = px[o]; px[i + 1] = px[o + 1]; px[i + 2] = px[o + 2]; } }); }
+        void MirrorHalves(double t) { Rows.For(0, h, y => { for (int x = (w + 1) / 2, i = (y * w + x) * 4, o = (y * w + w - 1 - x) * 4; x < w; x++, i += 4, o -= 4) { px[i] = px[o]; px[i + 1] = px[o + 1]; px[i + 2] = px[o + 2]; } }); }
 
         int[] bulge; int bulgeWidth;
         void Fisheye(double t)
@@ -515,10 +524,10 @@ namespace Deskside
             if (bulge == null || bulgeWidth != w || bulge.Length != w * h)
             {
                 var map = new int[w * h]; double reach = h * 0.62;
-                Parallel.For(0, h, y => { for (int x = 0; x < w; x++) { double dx = (x - w / 2.0) / reach, dy = (y - h / 2.0) / reach, d = Math.Min(1, Math.Sqrt(dx * dx + dy * dy)), k = 0.45 + 0.55 * d * d; map[y * w + x] = Math.Max(0, Math.Min(h - 1, (int)(h / 2.0 + dy * k * reach))) * w + Math.Max(0, Math.Min(w - 1, (int)(w / 2.0 + dx * k * reach))); } });
+                Rows.For(0, h, y => { for (int x = 0; x < w; x++) { double dx = (x - w / 2.0) / reach, dy = (y - h / 2.0) / reach, d = Math.Min(1, Math.Sqrt(dx * dx + dy * dy)), k = 0.45 + 0.55 * d * d; map[y * w + x] = Math.Max(0, Math.Min(h - 1, (int)(h / 2.0 + dy * k * reach))) * w + Math.Max(0, Math.Min(w - 1, (int)(w / 2.0 + dx * k * reach))); } });
                 bulge = map; bulgeWidth = w;
             }
-            Parallel.For(0, h, y => { for (int n = y * w, i = n * 4, end = n + w; n < end; n++, i += 4) { int s = bulge[n] * 4; px[i] = copy[s]; px[i + 1] = copy[s + 1]; px[i + 2] = copy[s + 2]; } });
+            Rows.For(0, h, y => { for (int n = y * w, i = n * 4, end = n + w; n < end; n++, i += 4) { int s = bulge[n] * 4; px[i] = copy[s]; px[i + 1] = copy[s + 1]; px[i + 2] = copy[s + 2]; } });
         }
 
         // ---- more that play once
@@ -585,7 +594,7 @@ namespace Deskside
         void Spotlight(int seed, double age)
         {
             double x, y, size; Around(0.45, out x, out y, out size); double k = Math.Min(1, age * 2.5) * Fade(age), sweep = Math.Max(0, 1 - age / 1.2), cx = x + Math.Sin(age * 5) * sweep * w * 0.3, cy = y + size * 0.25, r = Math.Max(size * 1.35, h * 0.3);
-            Parallel.For(0, h, yy => { for (int xx = 0, i = yy * w * 4; xx < w; xx++, i += 4) { double dx = xx - cx, dy = (yy - cy) * 0.86, d = Math.Sqrt(dx * dx + dy * dy), lit = Math.Min(1, Math.Max(0, (r - d) / (h * 0.07) + 0.5)), beam = yy < cy ? Math.Min(1, Math.Max(0, (r * (0.12 + 0.88 * yy / Math.Max(1, cy)) - Math.Abs(xx - cx * yy / Math.Max(1, cy) - w * 0.5 * (1 - yy / Math.Max(1, cy)))) / (h * 0.06) + 0.5)) * 0.13 : 0; double m = 1 + (0.16 + lit * 0.96 - 1) * k; int add = (int)(beam * 150 * k * (1 - lit)); for (int c = 0; c < 3; c++) px[i + c] = Top((int)(px[i + c] * m) + add); } });
+            Rows.For(0, h, yy => { for (int xx = 0, i = yy * w * 4; xx < w; xx++, i += 4) { double dx = xx - cx, dy = (yy - cy) * 0.86, d = Math.Sqrt(dx * dx + dy * dy), lit = Math.Min(1, Math.Max(0, (r - d) / (h * 0.07) + 0.5)), beam = yy < cy ? Math.Min(1, Math.Max(0, (r * (0.12 + 0.88 * yy / Math.Max(1, cy)) - Math.Abs(xx - cx * yy / Math.Max(1, cy) - w * 0.5 * (1 - yy / Math.Max(1, cy)))) / (h * 0.06) + 0.5)) * 0.13 : 0; double m = 1 + (0.16 + lit * 0.96 - 1) * k; int add = (int)(beam * 150 * k * (1 - lit)); for (int c = 0; c < 3; c++) px[i + c] = Top((int)(px[i + c] * m) + add); } });
         }
     }
 }

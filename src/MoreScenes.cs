@@ -1,6 +1,5 @@
 // More things that fall, float, glow and burst: money, lanterns, lightning, fire and so on.
 using System;
-using System.Threading.Tasks;
 
 namespace Deskside
 {
@@ -100,7 +99,7 @@ namespace Deskside
                 px0 = nx; py0 = ny;
             }
         }
-        void Brighten(double by, int colour) { if (by <= 0) return; int b = (int)((colour & 255) * by), g = (int)((colour >> 8 & 255) * by), r = (int)((colour >> 16 & 255) * by); Parallel.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { px[i] = Top(px[i] + b); px[i + 1] = Top(px[i + 1] + g); px[i + 2] = Top(px[i + 2] + r); } }); }
+        void Brighten(double by, int colour) { if (by <= 0) return; int b = (int)((colour & 255) * by), g = (int)((colour >> 8 & 255) * by), r = (int)((colour >> 16 & 255) * by); Rows.For(0, h, y => { for (int i = y * w * 4, end = i + w * 4; i < end; i += 4) { px[i] = Top(px[i] + b); px[i + 1] = Top(px[i + 1] + g); px[i + 2] = Top(px[i + 2] + r); } }); }
 
         // Lightning fades gently and never comes more often than every few seconds, so nothing flickers.
         void Storm(double t)
@@ -112,7 +111,7 @@ namespace Deskside
         void Synthwave(double t)
         {
             double line = 0.6, wide = w / (double)h;
-            Parallel.For((int)(h * line), h, y =>
+            Rows.For((int)(h * line), h, y =>
             {
                 double d = (y + 0.5) / h - line, z = 0.11 / (d + 0.012), into = Math.Min(1, d * 7), rows = z * 1.6 + t * 0.55, r = Math.Abs(rows - Math.Round(rows)) / Math.Max(0.02, z / (d + 0.012) / h * 1.6 * 2.1), row = Math.Max(0, 1 - r);
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -194,7 +193,7 @@ namespace Deskside
                 double fall = Math.Max(0, t - 1.5 - Rand(seed, i, 1) * 0.9), jolt = Math.Min(1, t * 12) * h * 0.008; ox[i] = (int)((Rand(seed, i, 2) - 0.5) * 2 * jolt + (Rand(seed, i, 3) - 0.5) * fall * h * 0.25); oy[i] = (int)((Rand(seed, i, 4) - 0.5) * 2 * jolt + fall * fall * h * 1.9); lit[i] = (int)((Rand(seed, i, 5) - 0.45) * 46 * Math.Min(1, t * 12));
             }
             var cracks = art.Cracks(w, h, cx, cy); double left = Fade(age, 3);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
                 {
@@ -214,7 +213,7 @@ namespace Deskside
         void Shockwave(int seed, double age)
         {
             double x0, y0, s; Around(0.5, out x0, out y0, out s); Buffer.BlockCopy(px, 0, copy, 0, px.Length);
-            Parallel.For(0, h, y =>
+            Rows.For(0, h, y =>
             {
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
                 {

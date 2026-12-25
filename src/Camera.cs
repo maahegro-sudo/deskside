@@ -408,11 +408,15 @@ namespace Deskside
         internal static unsafe void Arrange(IntPtr from, byte[] to, int width, int height, bool bottomUp, bool mirror)
         {
             int row = width * 4;
-            for (int y = 0; y < height; y++) Marshal.Copy(from + (bottomUp ? height - 1 - y : y) * row, to, y * row, row);
-            if (!mirror) return;
+            // Every pixel is made solid on the way, because some apps look at that part.
             fixed (byte* p = to)
                 for (int y = 0; y < height; y++)
-                    for (uint* l = (uint*)(p + (long)y * row), r = l + width - 1; l < r; l++, r--) { uint t = *l; *l = *r; *r = t; }
+                {
+                    uint* i = (uint*)((byte*)from + (long)(bottomUp ? height - 1 - y : y) * row), o = (uint*)(p + (long)y * row); int x = 0;
+                    if (mirror) { for (uint* r = i + width - 1; x < width; x++) o[x] = *r-- | 0xFF000000; continue; }
+                    for (; x + 1 < width; x += 2) *(ulong*)(o + x) = *(ulong*)(i + x) | 0xFF000000FF000000;
+                    if (x < width) o[x] = i[x] | 0xFF000000;
+                }
         }
 
         public void Dispose()
