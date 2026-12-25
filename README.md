@@ -1,6 +1,6 @@
 # Deskside
 
-**A free webcam app for Windows with face filters, hand gesture effects and a virtual camera.** Wear hats, sunglasses and funny faces, give a thumbs up to send likes flying, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
+**A free webcam app for Windows with background removal, face filters, hand gesture effects and a virtual camera.** Put a library, northern lights or your own video behind you, wear hats, sunglasses and funny faces, give a thumbs up to send likes flying, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
 
 Made by Claude, prompted by Hegro.
 
@@ -30,7 +30,7 @@ Made by Claude, prompted by Hegro.
 <details>
 <summary><b>See the camera controls</b></summary>
 
-![Preview, face tracking, zoom lock and quality settings](docs/camera.png)
+![The Camera tab with resolution and frame rate, next to the preview](docs/camera.png)
 
 </details>
 
@@ -47,14 +47,34 @@ Made by Claude, prompted by Hegro.
 
 </details>
 
-### Effects
+### Backgrounds
 
-Turn on as many of the 95 lasting effects as you like together. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
+Hide your room and put something else behind you, without a green screen. Open the **Background** tab and turn on **Remove my background**. It shows in Discord, OBS and other apps too, and all of it happens on your PC.
+
+- **Simple:** soft or strong blur, a green screen, black, white or slate
+- **Still:** window light, brick loft, library, wood and light, hex lights, city at night, mountain lake, misty forest, desert dunes, quiet beach, ringed planet, blue hour and peach
+- **Animated:** northern lights, rainy window, fireplace, snowy forest, Christmas tree, above the clouds, sunset sea, under the sea, nebula, light speed, neon drive, blue silk, rose silk and lava lamp
+- **My own:** add your pictures, GIFs and videos. Videos play without sound and repeat.
+
+![A person in front of the Library background, with the still backgrounds to pick from](docs/background.png)
 
 <details>
-<summary><b>See the effect menus</b></summary>
+<summary><b>See the animated backgrounds and blur</b></summary>
 
-![The effects, sorted into menus that fold open and closed](docs/effects.png)
+![The northern lights behind a person, with the animated backgrounds to pick from](docs/background-animated.png)
+
+![A blurred room behind a person](docs/background-blur.png)
+
+</details>
+
+### Effects
+
+Turn on as many of the 95 lasting effects as you like together, in the **Keep on** tab. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
+
+<details>
+<summary><b>See the effects in the app</b></summary>
+
+![The Keep on tab with its categories, showing the hats](docs/effects.png)
 
 </details>
 
@@ -114,7 +134,7 @@ Turn on as many of the 95 lasting effects as you like together. Hats, glasses, m
 
 </details>
 
-**Special effects** play once when you press them. There are 35. Some play around your head or from your hand, and move with it.
+**Special effects** play once when you press them, in the **Effects** tab. There are 35. Some play around your head or from your hand, and move with it.
 
 <details>
 <summary><b>See all 35 special effects</b></summary>
@@ -146,7 +166,7 @@ Hold a gesture up to the camera for a moment and its effect plays from your hand
 
 </details>
 
-Under **Effects**, **Hand gestures**, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
+In the **Effects** tab, under **Hand gestures**, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
 
 <details>
 <summary><b>See how to choose what a gesture plays</b></summary>
@@ -168,12 +188,12 @@ Under **Effects**, **Hand gestures**, you can pick any of the 35 special effects
 
 ### Filters
 
-76 filters in nine drop-down menus. You can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
+76 filters in nine categories. In the **Adjust** tab you can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
 
 <details>
-<summary><b>See the filter menus</b></summary>
+<summary><b>See the filters in the app</b></summary>
 
-![The filter menus, one open and the others closed](docs/filters-menus.png)
+![The Filters tab with its categories, showing the everyday filters](docs/filters-menus.png)
 
 </details>
 
@@ -262,20 +282,27 @@ Under **Effects**, **Hand gestures**, you can pick any of the 35 special effects
 
 </details>
 
+<details>
+<summary><b>See the What's new pop-up</b></summary>
+
+![The What's new pop-up](docs/whats-new.png)
+
+</details>
+
 ### Compact mode
 
-The whole camera page in a small window, with the picture always in view.
+The same tabs in a small window, with the picture always in view.
 
 <details>
 <summary><b>See compact mode</b></summary>
 
-| Adjustments | Effects | Hats and faces |
+| Preview | Backgrounds | Filters |
 | --- | --- | --- |
-| ![Compact mode with the picture shape and saved looks](docs/compact.png) | ![Compact mode with the special effects](docs/compact-effects.png) | ![Compact mode with the hats](docs/compact-faces.png) |
+| ![Compact mode with zoom and tracking](docs/compact.png) | ![Compact mode with the still backgrounds](docs/compact-background.png) | ![Compact mode with the filters](docs/compact-filters.png) |
 
-| Filters | Video | What's new |
+| Adjust | Effects | Hats and faces |
 | --- | --- | --- |
-| ![Compact mode with the filters](docs/compact-filters.png) | ![Compact mode with zoom and tracking](docs/compact-video.png) | ![The What's new pop-up](docs/whats-new.png) |
+| ![Compact mode with the sliders for your own filter](docs/compact-adjust.png) | ![Compact mode with the special effects](docs/compact-effects.png) | ![Compact mode with the hats](docs/compact-faces.png) |
 
 </details>
 
@@ -285,7 +312,7 @@ The whole camera page in a small window, with the picture always in view.
 2. Run it. It installs for your account only and needs no admin password.
 3. Windows may say it protected your PC, because the installer isn't signed. If you're happy to go on, choose **More info**, then **Run anyway**.
 4. Open Deskside, pick your camera on the left and press **Turn on preview**.
-5. Choose filters and effects.
+5. Choose a background, filters and effects.
 
 After that, Deskside updates itself.
 
@@ -322,13 +349,17 @@ If it isn't listed, close that app completely and open it again.
 
 **A hat sits badly or lags behind.** Face tracking works best in good light with your whole head in the picture. It takes a moment to find you again after your face was covered.
 
+**Bits of my room show around me.** Use an even light from the front, and try not to wear the same color as your wall. Other people and pictures of people behind you may stay visible.
+
+**My own background won't open.** Deskside plays what Windows can play. If a video is refused, save it as MP4 first.
+
 **A gesture doesn't work.** Show your whole hand in good light, facing the camera, and hold it still for a moment. An open hand and pointing up take a little longer, so they don't go off while you talk.
 
 **An effect plays when I don't want it.** Set that gesture to **Nothing**, or turn off **Play effects when I make a gesture**.
 
-**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC. Hand gestures, Follow my face and anything worn on your head also take some work, so switch off what you don't use.
+**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC. Backgrounds, hand gestures, Follow my face and anything worn on your head also take some work, so switch off what you don't use.
 
-**Is my picture sent anywhere?** Not by Deskside. Faces and hands are found on your PC, and nothing is saved. Deskside only goes online for updates and their release notes.
+**Is my picture sent anywhere?** Not by Deskside. Faces, hands and your background are worked out on your PC. Pictures are only saved when you take a photo. Deskside only goes online for updates and their release notes.
 
 **How do I remove it?** In Windows, open **Settings**, then **Apps**, find Deskside and choose **Uninstall**.
 
@@ -338,4 +369,4 @@ If it isn't listed, close that app completely and open it again.
 
 **Release:** push to `main`. GitHub builds the installer, checks that every page opens and publishes it with the next version number. Installed copies then update themselves. The commit message becomes the What's new text. To change the first two numbers of the version, edit `src/Look.cs`.
 
-**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). Hands are found with [MediaPipe palm detection](https://github.com/opencv/opencv_zoo/tree/main/models/palm_detection_mediapipe) and [hand pose](https://github.com/opencv/opencv_zoo/tree/main/models/handpose_estimation_mediapipe) by Google, in the versions from OpenCV Zoo, used under the Apache 2.0 license ([text](src/hand/LICENSE)). They run on your PC with the machine learning that comes with Windows.
+**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). Hands are found with [MediaPipe palm detection](https://github.com/opencv/opencv_zoo/tree/main/models/palm_detection_mediapipe) and [hand pose](https://github.com/opencv/opencv_zoo/tree/main/models/handpose_estimation_mediapipe) by Google, in the versions from OpenCV Zoo, used under the Apache 2.0 license ([text](src/hand/LICENSE)). People are told apart from their background with [MediaPipe Selfie Segmentation](https://huggingface.co/onnx-community/mediapipe_selfie_segmentation) by Google, converted to an older file format, used under the Apache 2.0 license ([text](src/person/LICENSE)). All of them run on your PC with the machine learning that comes with Windows.

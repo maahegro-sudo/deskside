@@ -81,7 +81,7 @@ namespace Deskside
                     double dt = Math.Min(0.25, t - when), side = Math.Max(160, size * (3.2 + Math.Min(2, (t - when) * 4))); double cx = x + vx * dt, cy = y + vy * dt;
                     // The model copes with some lean by itself. Only more than that is set upright first, and not side on, where its doubt about the lean would feed itself.
                     double lean = Math.Sign(pose.Tilt) * Math.Max(0, Math.Abs(pose.Tilt) - 0.3) * Math.Cos(pose.Turn) * Math.Cos(pose.Turn);
-                    found = model.Look(px, w, h, cx, cy, side, 0.45, lean);
+                    found = model.Look(px, w, h, cx, cy, side, 0.45, lean, true);
                 }
                 if (found == null || found.Count == 0)
                 {

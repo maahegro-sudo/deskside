@@ -17,33 +17,42 @@ namespace Deskside
     class FaceModel : IDisposable
     {
         public const int Side = 640;   // the model looks at a square picture this big
-        readonly LearningModel model; readonly LearningModelSession session; readonly float[] input = new float[3 * Side * Side]; readonly long[] shape = { 1, 3, Side, Side };
+        const int Near = 416;          // and this big when it's known where the face is, which takes under half the work
+        readonly Net whole, near;
+        class Net : IDisposable
+        {
+            public readonly int Side; public readonly LearningModel Model; public readonly LearningModelSession Session; public readonly float[] Input; public readonly long[] Shape;
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public Net(string name, int side)
+            {
+                Side = side; Input = new float[3 * side * side]; Shape = new long[] { 1, 3, side, side };
+                byte[] bytes; using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) using (var to = new MemoryStream()) { from.CopyTo(to); bytes = to.ToArray(); }
+                var store = new InMemoryRandomAccessStream(); var writer = new DataWriter(store); writer.WriteBytes(bytes); FaceFinder.Wait(writer.StoreAsync()); writer.DetachStream(); store.Seek(0);
+                Model = LearningModel.LoadFromStream(RandomAccessStreamReference.CreateFromStream(store)); Session = Models.Start(Model, side == FaceModel.Side ? 2 : 1);
+            }
+            public void Dispose() { Session.Dispose(); Model.Dispose(); }
+        }
 
         // Kept out of line, so older versions of Windows only fail here, where it's caught.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public FaceModel()
-        {
-            byte[] bytes; using (var from = Assembly.GetExecutingAssembly().GetManifestResourceStream("yunet.onnx")) using (var to = new MemoryStream()) { from.CopyTo(to); bytes = to.ToArray(); }
-            var store = new InMemoryRandomAccessStream(); var writer = new DataWriter(store); writer.WriteBytes(bytes); FaceFinder.Wait(writer.StoreAsync()); writer.DetachStream(); store.Seek(0);
-            model = LearningModel.LoadFromStream(RandomAccessStreamReference.CreateFromStream(store));
-            session = Models.Start(model, 2);
-        }
+        public FaceModel() { whole = new Net("yunet.onnx", Side); near = new Net("yunet-near.onnx", Near); }
 
         // Looks at one square part of the picture: its middle, how wide, and how far it's turned to set a leaning head upright. It may reach past the edges.
-        public unsafe List<FoundFace> Look(byte[] px, int w, int h, double midX, double midY, double size, double least, double lean = 0)
+        public unsafe List<FoundFace> Look(byte[] px, int w, int h, double midX, double midY, double size, double least, double lean = 0, bool known = false)
         {
-            double step = size / Side, c0 = Math.Cos(lean) * step, s0 = Math.Sin(lean) * step; int plane = Side * Side, near = Math.Min(4, Math.Max(1, (int)Math.Round(step))); Array.Clear(input, 0, input.Length);
+            var net = known ? near : whole; int Side = net.Side; var input = net.Input; var model = net.Model; var session = net.Session; var shape = net.Shape;
+            double step = size / Side, c0 = Math.Cos(lean) * step, s0 = Math.Sin(lean) * step; int plane = Side * Side, mean = Math.Min(4, Math.Max(1, (int)Math.Round(step))); Array.Clear(input, 0, input.Length);
             fixed (byte* from = px) fixed (float* to = input)
             {
-                float share = 1f / (near * near); int stride = w * 4; double shift = 0.5 - near / 2.0;
+                float share = 1f / (mean * mean); int stride = w * 4; double shift = 0.5 - mean / 2.0;
                 for (int y = 0; y < Side; y++)
                 {
                     float* o = to + y * Side; double v0 = y + 0.5 - Side / 2.0, ax = midX - v0 * s0 - Side / 2.0 * c0 + c0 / 2 + shift, ay = midY + v0 * c0 - Side / 2.0 * s0 + s0 / 2 + shift;
                     for (int x = 0; x < Side; x++, o++, ax += c0, ay += s0)
                     {
-                        int ix = (int)Math.Floor(ax), iy = (int)Math.Floor(ay); if (ix < 0 || iy < 0 || ix + near > w || iy + near > h) continue; byte* p = from + (long)iy * stride + ix * 4;
-                        if (near == 1) { o[0] = p[0]; o[plane] = p[1]; o[plane * 2] = p[2]; continue; }
-                        int b = 0, g = 0, r = 0; for (int v = 0; v < near; v++) for (int u = 0, i = v * stride; u < near; u++, i += 4) { b += p[i]; g += p[i + 1]; r += p[i + 2]; }
+                        int ix = (int)Math.Floor(ax), iy = (int)Math.Floor(ay); if (ix < 0 || iy < 0 || ix + mean > w || iy + mean > h) continue; byte* p = from + (long)iy * stride + ix * 4;
+                        if (mean == 1) { o[0] = p[0]; o[plane] = p[1]; o[plane * 2] = p[2]; continue; }
+                        int b = 0, g = 0, r = 0; for (int v = 0; v < mean; v++) for (int u = 0, i = v * stride; u < mean; u++, i += 4) { b += p[i]; g += p[i + 1]; r += p[i + 2]; }
                         o[0] = b * share; o[plane] = g * share; o[plane * 2] = r * share;
                     }
                 }
@@ -97,6 +106,6 @@ namespace Deskside
             return x * y / (a.Width * a.Height + b.Width * b.Height - x * y);
         }
 
-        public void Dispose() { session.Dispose(); model.Dispose(); }
+        public void Dispose() { whole.Dispose(); near.Dispose(); }
     }
 }

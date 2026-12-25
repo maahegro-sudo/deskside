@@ -9,7 +9,7 @@ using System.Windows.Media;
 
 // The one place the version is set. The app, the installer and the installer's file name all use it.
 // GitHub replaces the third number with a new one for every push, so only change the first two.
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 namespace Deskside
 {
@@ -17,6 +17,13 @@ namespace Deskside
     static class Look
     {
         public const string Credit = "Made by Claude, prompted by Hegro";
+
+        // A trial copy built by hand says so.
+#if BETA
+        public const string Stage = " beta";
+#else
+        public const string Stage = "";
+#endif
 
         public static void Load(Application app)
         {

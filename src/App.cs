@@ -48,10 +48,12 @@ namespace Deskside
         public string Last;            // the page that was open
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
-        public List<string> Closed = new List<string>();   // sidebar categories folded away
-        public List<string> Open = new List<string> { "once Party", "filter Everyday", "filter My filters", "adjust Light" };   // effect categories folded out
+        public Dictionary<string, string> Picked = new Dictionary<string, string>();   // the open tab, the part shown under each tab, and which device lists are folded
+        public List<string> Closed = new List<string>();   // the same from versions before 1.5
         public Dictionary<string, VideoMode> Quality = new Dictionary<string, VideoMode>();   // per camera
         public Dictionary<string, Tune> Tunes = new Dictionary<string, Tune>();                // the advanced settings, per camera
+        public Dictionary<string, string> Backgrounds = new Dictionary<string, string>();      // what shows behind the person, per camera
+        public string LastBackground;  // what comes back when it's turned on again
         public Dictionary<string, Framing> Framings = new Dictionary<string, Framing>();       // per camera
 
         static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskside-settings.json"); } }
@@ -77,7 +79,7 @@ namespace Deskside
         }
 
         // Back to the defaults for the camera. Saved filters, saved looks, shortcuts and the window stay.
-        void Forget() { Using.Clear(); Framings.Clear(); Tunes.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; LockZoom = true; }
+        void Forget() { Using.Clear(); Framings.Clear(); Tunes.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Backgrounds.Clear(); Mirror = FollowFace = false; LockZoom = true; }
 
         // Written beside the old file first, so being cut off halfway can't lose what was saved.
         public void Save()
@@ -118,22 +120,74 @@ namespace Deskside
         class Aside { public string Id; public List<UIElement> Parts; public Action Slow, Leave; }
         Aside aside; FramePipe pipe;
 
-        // Compact mode shows either the device list or one page. A camera page keeps its picture on top and its cards in tabs.
-        static readonly string[] tabNames = { "Adjustments", "Filters", "Effects", "Video" };
-        readonly Dictionary<string, Button> tabs = new Dictionary<string, Button>();
-        readonly Grid grid = new Grid(), stage = new Grid(), tabRow = new Grid(), bar = new Grid();
-        readonly TextBlock barTitle = Text("", "Section");
+        // Compact mode shows either the device list or one page.
+        readonly Grid grid = new Grid(), stage = new Grid(), bar = new Grid();
+        readonly TextBlock barTitle = Text("", "Section"), barSub = Text("", "Quiet");
+
+        // The picture always stays in view, and the tabs show one short part at a time. Normal mode keeps the everyday controls under the picture, compact mode on the Preview tab.
+        static readonly string[][] deskNames = {
+            new[] { "Preview", "\uE714", "Drag the picture to move it, scroll over it to zoom." },
+            new[] { "Filters", "\uE790", "They also show in Discord, OBS and other apps." }, new[] { "Adjust", "\uE9E9", "Fine-tune the picture, then save it as your own filter." },
+            new[] { "Background", "\uE91B", "Hides your room. It shows in your other apps too." },
+            new[] { "Effects", "\uE945", "Tap to play one. Right-click it to set a hotkey." }, new[] { "Keep on", "\uE76E", "Mix as many as you like. Worn ones follow your head." },
+            new[] { "Camera", "\uE722", "The webcam's own settings, for every app." },
+            new[] { "Advanced", "\uE9F5", "Extra fixes that work with any webcam." } };
+        readonly Dictionary<string, Button> deskTabs = new Dictionary<string, Button>(); readonly Grid deskRow = new Grid();
+        readonly StackPanel screen = new StackPanel(); readonly Border dockHost = new Border(), panelBack = new Border { CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1) };
+        readonly TextBlock deskHint = Text("", "Quiet"); readonly WrapPanel subs = new WrapPanel(); Button power;
+        internal static bool Wide;   // normal mode, for the parts that lay themselves out
+        // Longer names get more room.
+        static GridLength TabWidth(string name) { return new GridLength(Math.Max(6, name.Length) + 2, GridUnitType.Star); }
+        List<string> TabsHere() { return deskTabs.Keys.Where(t => compact || t != "Preview").ToList(); }
+
+        // Where something shows: a tab, "tab/part", several with | between, or "-" for nowhere.
+        static readonly DependencyProperty SpotProperty = DependencyProperty.RegisterAttached("Spot", typeof(string), typeof(MainWindow));
+        static T At<T>(T what, string where) where T : FrameworkElement { what.SetValue(SpotProperty, where); return what; }
+        static string Spot(DependencyObject what) { return (string)what.GetValue(SpotProperty); }
+        string spot;
+
+        // The categories in one place, as a row of buttons.
+        class Strip : WrapPanel { public List<string> Names = new List<string>(); public List<Action> Shows = new List<Action>(); }
+        // A switch that screen readers and voice control can use as well. The usual one only changes its look for them, without telling the app.
+        class Toggle : CheckBox
+        {
+            public Toggle() { SetResourceReference(StyleProperty, typeof(CheckBox)); }
+            void Press() { if (IsEnabled) OnClick(); }
+            protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new Peer(this); }
+            class Peer : System.Windows.Automation.Peers.CheckBoxAutomationPeer, System.Windows.Automation.Provider.IToggleProvider
+            {
+                readonly Toggle of; public Peer(Toggle of) : base(of) { this.of = of; }
+                void System.Windows.Automation.Provider.IToggleProvider.Toggle() { of.Press(); }
+                ToggleState System.Windows.Automation.Provider.IToggleProvider.ToggleState { get { return of.IsChecked == true ? ToggleState.On : ToggleState.Off; } }
+            }
+        }
+        // Even columns: two, or three for short names in compact mode.
+        class Tiles : WrapPanel
+        {
+            public bool Short, Pictures;   // pictures are small enough for three everywhere
+            protected override Size MeasureOverride(Size room)
+            {
+                ItemWidth = double.IsInfinity(room.Width) ? double.NaN : Math.Floor(room.Width / (Pictures || Short && !Wide ? 3 : 2));
+                if (Short && !Pictures) foreach (var b in Inside(this).OfType<Button>()) b.Padding = new Thickness(5, 7, 5, 8);
+                return base.MeasureOverride(room);
+            }
+        }
+        static IEnumerable<FrameworkElement> Inside(DependencyObject top)
+        {
+            foreach (var each in LogicalTreeHelper.GetChildren(top).OfType<FrameworkElement>().ToList()) { yield return each; foreach (var deeper in Inside(each)) yield return deeper; }
+        }
+
         readonly Button undo = Button("Undo", false, delegate { }), sizeButton = Button("Compact mode", false, delegate { });
-        Button back, resetHere; Border sideBorder; DockPanel main;
-        bool compact, browsing; string tab = "Adjustments", section;
-        Size fullSize = new Size(1060, 760), compactSize = new Size(430, 800);
+        Button back, resetHere; Border sideBorder; Grid main;
+        bool compact, browsing;
+        Size fullSize = new Size(1200, 780), compactSize = new Size(430, 800);
         internal bool KeepSizes = true;
-        UserControl pinned; StackPanel pinnedHome; Action undoing;
+        UserControl pinned; StackPanel pinnedHome, dock; readonly StackPanel rolled = new StackPanel(); Action undoing;
 
         public MainWindow(Settings settings, string problem)
         {
             this.settings = settings; selected = settings.Last;
-            Title = "Deskside"; Width = fullSize.Width; Height = fullSize.Height; ResizeMode = ResizeMode.CanResize; MinWidth = 640; MinHeight = 460;
+            Title = "Deskside"; Width = fullSize.Width; Height = fullSize.Height; ResizeMode = ResizeMode.CanResize; MinWidth = 960; MinHeight = 540;
             FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             SetResourceReference(BackgroundProperty, "Ground"); Look.Frame(this);
@@ -162,7 +216,7 @@ namespace Deskside
             noticeBar.SetResourceReference(Border.BackgroundProperty, "Panel"); noticeBar.SetResourceReference(Border.BorderBrushProperty, "Alert");
             dismiss.Click += delegate { noticeBar.Visibility = Visibility.Collapsed; };
 
-            scroller.Content = page;
+            rolled.Children.Add(page); scroller.Content = rolled;
             back = Button("\uE72B", false, delegate { browsing = true; Arrange(); var item = nav.SelectedItem as ListBoxItem; if (item != null) item.Focus(); });
             back.SetResourceReference(StyleProperty, "Icon"); back.Margin = new Thickness(10, 8, 0, 8); back.ToolTip = "All devices"; AutomationProperties.SetName(back, "Back to all devices");
             resetHere = Button("Reset", false, delegate { var b = page.Children.OfType<Button>().FirstOrDefault(); if (b != null) b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); });
@@ -170,21 +224,27 @@ namespace Deskside
             barTitle.TextWrapping = TextWrapping.NoWrap; barTitle.TextTrimming = TextTrimming.CharacterEllipsis; barTitle.VerticalAlignment = VerticalAlignment.Center; barTitle.TextAlignment = TextAlignment.Center; barTitle.Margin = new Thickness(8, 0, 8, 0);
             foreach (var w in new[] { new GridLength(80), new GridLength(1, GridUnitType.Star), new GridLength(80) }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
             back.HorizontalAlignment = HorizontalAlignment.Left; resetHere.HorizontalAlignment = HorizontalAlignment.Right;
-            Grid.SetColumn(barTitle, 1); Grid.SetColumn(resetHere, 2); bar.Children.Add(back); bar.Children.Add(barTitle); bar.Children.Add(resetHere);
-            bar.SetResourceReference(Panel.BackgroundProperty, "Side");
-            var power = Button("\uE7E8", false, delegate { if (pinned != null) ((Action)pinned.Tag)(); });
+            var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; barSub.TextWrapping = TextWrapping.NoWrap; barSub.TextTrimming = TextTrimming.CharacterEllipsis; titles.Children.Add(barTitle); titles.Children.Add(barSub);
+            Grid.SetColumn(titles, 1); Grid.SetColumn(resetHere, 2); bar.Children.Add(back); bar.Children.Add(titles); bar.Children.Add(resetHere);
+            power = Button("\uE7E8", false, delegate { if (pinned != null) ((Action)pinned.Tag)(); });
             power.SetResourceReference(StyleProperty, "Icon"); power.Margin = new Thickness(10); power.HorizontalAlignment = HorizontalAlignment.Right; power.VerticalAlignment = VerticalAlignment.Bottom;
             power.ToolTip = "Turn the preview on or off"; AutomationProperties.SetName(power, "Turn the preview on or off"); stage.Children.Add(power);
-            for (int i = 0; i < tabNames.Length; i++)
+            foreach (var each in deskNames)
             {
-                string t = tabNames[i]; var b = new Button { Content = t }; b.SetResourceReference(StyleProperty, "Tab");
-                b.Click += delegate { tab = t; scroller.ScrollToTop(); Arrange(); };
-                tabRow.ColumnDefinitions.Add(new ColumnDefinition()); Grid.SetColumn(b, i); tabRow.Children.Add(b); tabs[t] = b;
+                string t = each[0]; var b = new Button(); b.SetResourceReference(StyleProperty, "DeskTab");
+                var sign = new TextBlock { Text = each[1], FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 5) };
+                var under = new TextBlock { Text = t, FontSize = 11, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center }; var both = new StackPanel(); both.Children.Add(sign); both.Children.Add(under); b.Content = both;
+                foreach (var part in new[] { sign, under }) part.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = b });
+                b.ToolTip = t; b.Click += delegate { PickPart("tab", t); };
+                deskRow.ColumnDefinitions.Add(new ColumnDefinition { Width = TabWidth(t) }); Grid.SetColumn(b, deskTabs.Count); deskRow.Children.Add(b); deskTabs[t] = b;
             }
-            tabRow.SetResourceReference(Panel.BackgroundProperty, "Side");
-            main = new DockPanel();
-            foreach (var top in new[] { bar, stage, tabRow }) { DockPanel.SetDock(top, Dock.Top); main.Children.Add(top); }
-            main.Children.Add(scroller);
+            panelBack.SetResourceReference(Border.BackgroundProperty, "Panel"); panelBack.SetResourceReference(Border.BorderBrushProperty, "Line");
+            // Compact mode uses one column, normal mode two. Arrange puts everything in its place.
+            screen.Children.Add(stage); screen.Children.Add(dockHost);
+            main = new Grid(); main.ColumnDefinitions.Add(new ColumnDefinition()); main.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int i = 0; i < 6; i++) main.RowDefinitions.Add(new RowDefinition { Height = i < 5 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
+            foreach (var part in new UIElement[] { panelBack, bar, screen, deskRow, deskHint, subs, scroller }) main.Children.Add(part);
+            Grid.SetRow(deskRow, 2); Grid.SetRow(deskHint, 3); Grid.SetRow(subs, 4); Grid.SetRow(scroller, 5); Grid.SetRow(screen, 1); Grid.SetRow(panelBack, 1); Grid.SetRowSpan(panelBack, 5); Grid.SetColumn(panelBack, 1);
             grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(main, 1); grid.Children.Add(sideBorder); grid.Children.Add(main);
             var all = new DockPanel(); DockPanel.SetDock(updateBar, Dock.Top); all.Children.Add(updateBar); DockPanel.SetDock(noticeBar, Dock.Top); all.Children.Add(noticeBar); all.Children.Add(grid);
@@ -338,7 +398,7 @@ namespace Deskside
             if (list.Count == 0 || popup != null || leaving) return;
             var notes = new StackPanel(); WriteNews(notes, list);
             var done = Button("Got it", true, delegate { ClosePopup(); }); done.HorizontalAlignment = HorizontalAlignment.Right; done.Margin = new Thickness(0, 18, 0, 0); done.IsDefault = done.IsCancel = true;
-            var title = Text("What's new in Deskside " + Update.Current, "Title"); title.FontSize = 22; var sub = Text(since == null ? "Deskside has been updated." : "Deskside has been updated from " + since + ".", "Quiet"); sub.Margin = new Thickness(0, 2, 0, 8);
+            var title = Text("What's new in Deskside " + Update.Current + Look.Stage, "Title"); title.FontSize = 22; var sub = Text(since == null ? "Deskside has been updated." : "Deskside has been updated from " + since + ".", "Quiet"); sub.Margin = new Thickness(0, 2, 0, 8);
             var card = new DockPanel(); foreach (var top in new[] { title, sub }) { DockPanel.SetDock(top, Dock.Top); card.Children.Add(top); } DockPanel.SetDock(done, Dock.Bottom); card.Children.Add(done);
             card.Children.Add(new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true });
             var box = new Border { Child = card, MaxWidth = 560, Margin = new Thickness(20), Padding = new Thickness(26, 22, 26, 22), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
@@ -356,7 +416,7 @@ namespace Deskside
 
         void ShowNews()
         {
-            newsOpen = true; if (selected == "settings") Show("settings"); else Select("settings");
+            newsOpen = true; settings.Picked["Settings"] = "Updates"; if (selected == "settings") Show("settings"); else Select("settings");
             browsing = false; Arrange();
             Dispatcher.BeginInvoke((Action)delegate { if (newsCard != null) newsCard.BringIntoView(new Rect(0, 0, 1, Math.Max(1, scroller.ViewportHeight - 40))); }, DispatcherPriority.Loaded);
         }
@@ -442,8 +502,8 @@ namespace Deskside
         {
             if (IsLoaded) NoteSize();
             if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
-            compact = on; browsing = false; sizeButton.Content = on ? "Full size" : "Compact mode";
-            MinWidth = on ? 380 : 640; var size = on ? compactSize : fullSize;
+            compact = on; Wide = !on; browsing = false; sizeButton.Content = on ? "Full size" : "Compact mode";
+            MinWidth = on ? 380 : 960; MinHeight = on ? 460 : 540; var size = on ? compactSize : fullSize;
             Width = Math.Max(MinWidth, Math.Min(size.Width, SystemParameters.VirtualScreenWidth)); Height = Math.Max(MinHeight, Math.Min(size.Height, SystemParameters.VirtualScreenHeight));
             if (IsLoaded)
             {
@@ -466,59 +526,114 @@ namespace Deskside
         // The picture grows and shrinks with the window, but always leaves room for the settings.
         void FitPicture()
         {
-            var card = page.Children.OfType<Border>().FirstOrDefault(c => "Video".Equals(c.Tag)); if (card == null && pinned == null) return;
-            var stand = pinned ?? ((Panel)card.Child).Children.OfType<UserControl>().FirstOrDefault(); if (stand == null) return;
-            double wide = pinned != null ? main.ActualWidth : Math.Min(page.MaxWidth, scroller.ViewportWidth - page.Margin.Left - page.Margin.Right) - 42;
-            if (wide < 100) return;
-            ((Border)stand.Content).Height = Math.Max(150, Math.Min(wide * 9 / 16, ActualHeight * (pinned != null ? 0.42 : 0.6)));
+            bool desk = !compact && selected != null && selected.StartsWith("cam:"); if (!compact) grid.ColumnDefinitions[0].Width = new GridLength(ActualWidth < 1120 ? 204 : 244);
+            // Outside the camera page, normal mode keeps its cards at a readable width under the title.
+            if (compact) deskHint.Visibility = ActualHeight < 620 || deskHint.Text == "" ? Visibility.Collapsed : Visibility.Visible;   // a short window needs the room
+            page.Width = !compact && !desk && scroller.ViewportWidth > 200 ? Math.Min(760, scroller.ViewportWidth - page.Margin.Left - page.Margin.Right) : double.NaN;
+            if (pinned == null || main.ActualWidth < 100) return;
+            main.UpdateLayout(); double wide = desk ? stage.ActualWidth : main.ActualWidth; if (wide < 100) return;
+            double most = desk ? main.ActualHeight - bar.ActualHeight - screen.Margin.Bottom - dockHost.ActualHeight : ActualHeight * 0.38;
+            ((Border)pinned.Content).Height = Math.Max(desk ? 120 : 130, Math.Min(wide * 9 / 16, most));
         }
+
+        // Which tab is open, and which part of it.
+        void PickPart(string of, string name) { settings.Picked[of] = name; saveSoon.Stop(); saveSoon.Start(); scroller.ScrollToTop(); Arrange(); }
+        string Picked(string of, IList<string> from) { string now; return settings.Picked.TryGetValue(of, out now) && from.Contains(now) ? now : from.FirstOrDefault(); }
 
         void Arrange()
         {
             Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded);   // once the new layout has its sizes
-            var one = new GridLength(1, GridUnitType.Star); var none = new GridLength(0); var a = grid.ColumnDefinitions[0]; var b = grid.ColumnDefinitions[1];
-            a.MinWidth = compact ? 0 : 210; a.MaxWidth = compact ? double.PositiveInfinity : 290;
-            a.Width = !compact ? new GridLength(3, GridUnitType.Star) : browsing ? one : none; b.Width = !compact ? new GridLength(8, GridUnitType.Star) : browsing ? none : one;
+            var one = new GridLength(1, GridUnitType.Star); var none = new GridLength(0); var a = grid.ColumnDefinitions[0]; var b = grid.ColumnDefinitions[1]; Wide = !compact;
+            a.Width = !compact ? new GridLength(ActualWidth > 0 && ActualWidth < 1120 ? 204 : 244) : browsing ? one : none; b.Width = !compact || !browsing ? one : none;
             sideBorder.Visibility = !compact || browsing ? Visibility.Visible : Visibility.Collapsed; main.Visibility = !compact || !browsing ? Visibility.Visible : Visibility.Collapsed;
 
-            bool cam = selected != null && selected.StartsWith("cam:"), split = compact && cam;
-            bar.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-            stage.Visibility = tabRow.Visibility = split ? Visibility.Visible : Visibility.Collapsed; resetHere.Visibility = cam ? Visibility.Visible : Visibility.Collapsed;
-            page.Margin = compact ? new Thickness(12, 12, 12, 16) : new Thickness(36, 30, 36, 36);
-            if (split) Pin(); else Unpin();
+            bool cam = selected != null && selected.StartsWith("cam:"), desk = !compact && cam;
+            stage.Visibility = cam ? Visibility.Visible : Visibility.Collapsed; power.Visibility = compact && cam ? Visibility.Visible : Visibility.Collapsed; resetHere.Visibility = cam ? Visibility.Visible : Visibility.Collapsed;
+            deskRow.Visibility = cam ? Visibility.Visible : Visibility.Collapsed; deskHint.Visibility = cam || compact ? Visibility.Visible : Visibility.Collapsed; panelBack.Visibility = desk ? Visibility.Visible : Visibility.Collapsed;
+
+            // The bar on top: small and centred in compact mode, a title in normal mode.
+            back.Visibility = barSub.Visibility = Visibility.Visible; (compact ? (FrameworkElement)barSub : back).Visibility = Visibility.Collapsed;
+            bar.ColumnDefinitions[0].Width = compact ? new GridLength(80) : none; bar.ColumnDefinitions[2].Width = compact ? new GridLength(80) : GridLength.Auto; bar.SetResourceReference(Panel.BackgroundProperty, compact ? "Side" : "Ground");
+            barTitle.TextAlignment = compact ? TextAlignment.Center : TextAlignment.Left; barTitle.Margin = new Thickness(compact ? 8 : 0, 0, 8, 0); barTitle.FontSize = compact ? 16 : 22; bar.Margin = compact ? new Thickness(0) : new Thickness(24, 14, 20, 12);
+            resetHere.Margin = compact ? new Thickness(0, 8, 10, 8) : new Thickness(0); AutomationProperties.SetName(resetHere, compact ? "Reset to default settings, compact" : "Reset to default settings");
+
+            // Two columns beside each other for a camera in normal mode, otherwise one.
+            var left = main.ColumnDefinitions[0]; var right = main.ColumnDefinitions[1]; right.MinWidth = desk ? 388 : 0; right.MaxWidth = desk ? 480 : double.PositiveInfinity;
+            left.Width = desk ? new GridLength(1.25, GridUnitType.Star) : one; right.Width = desk ? one : none;
+            int wide = desk ? 1 : 2, column = desk ? 1 : 0; Grid.SetColumnSpan(bar, 2); Grid.SetColumnSpan(screen, wide); Grid.SetRowSpan(screen, desk ? 5 : 1);
+            foreach (var part in new FrameworkElement[] { deskRow, deskHint, subs, scroller }) { Grid.SetColumn(part, column); Grid.SetColumnSpan(part, wide); }
+            screen.Margin = desk ? new Thickness(24, 0, 20, 16) : new Thickness(0); panelBack.Margin = desk ? new Thickness(0, 0, 20, 20) : new Thickness(0);
+            deskRow.Margin = desk ? new Thickness(6, 8, 26, 0) : new Thickness(4, 6, 4, 0); deskRow.ColumnDefinitions[0].Width = desk ? none : TabWidth("Preview"); deskTabs["Preview"].Visibility = desk ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var t in deskTabs) ((TextBlock)((StackPanel)t.Value.Content).Children[1]).FontSize = desk ? 11 : 10;
+            deskHint.Margin = desk ? new Thickness(18, 12, 36, 10) : new Thickness(16, 12, 16, 10); subs.Margin = desk ? new Thickness(18, 0, 30, 4) : compact ? new Thickness(16, 0, 10, 4) : new Thickness(24, 0, 24, 6);
+            scroller.Margin = desk ? new Thickness(1, 0, 24, 24) : new Thickness(0);
+            page.Margin = compact ? cam ? new Thickness(16, 2, 14, 12) : new Thickness(12, 2, 12, 12) : desk ? new Thickness(17, 2, 8, 4) : new Thickness(24, 4, 24, 24); page.MaxWidth = compact ? 760 : double.PositiveInfinity; page.HorizontalAlignment = compact || desk ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+            if (cam) Pin(); else Unpin();
+
+            // The tab that's open, and the parts it has on this page.
+            string now = cam ? Picked("tab", TabsHere()) : "Settings"; deskHint.Text = cam ? deskNames.First(n => n[0] == now)[2] : page.Children.OfType<TextBlock>().Where(t => "Sub".Equals(t.Tag)).Select(t => t.Text).FirstOrDefault() ?? "";
+            // The everyday controls: under the picture in normal mode, on their own tab in compact mode.
+            Panel place = compact ? rolled : screen; if (dockHost.Parent != place) { if (dockHost.Parent != null) ((Panel)dockHost.Parent).Children.Remove(dockHost); place.Children.Insert(compact ? 0 : 1, dockHost); }
+            dockHost.Visibility = desk || cam && now == "Preview" ? Visibility.Visible : Visibility.Collapsed; dockHost.Margin = compact ? new Thickness(16, 4, 14, 0) : new Thickness(0);
+            var names = page.Children.Cast<FrameworkElement>().Select(c => Spot(c) ?? "").Where(p => p.StartsWith(now + "/")).Select(p => p.Substring(now.Length + 1)).Distinct().OrderBy(p => p == "About").ToList();
+            string partNow = names.Count > 0 ? Picked(now, names) : null, whole = partNow == null ? now : now + "/" + partNow;
+            var had = subs.Children.Cast<Button>().Select(x => (string)x.Content).ToList();
+            if (!had.SequenceEqual(names))
+            {
+                subs.Children.Clear();
+                foreach (string each in names) { string name = each; var pill = new Button { Content = name }; pill.SetResourceReference(StyleProperty, "Pill"); pill.Click += delegate { PickPart(selected == "settings" ? "Settings" : Picked("tab", TabsHere()), name); }; subs.Children.Add(pill); }
+            }
+            foreach (Button pill in subs.Children) { bool on = (string)pill.Content == partNow; pill.Tag = on ? "on" : null; AutomationProperties.SetName(pill, pill.Content + (on ? " part, selected" : " part")); }
+            subs.Visibility = names.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var t in deskTabs) { t.Value.Tag = t.Key == now ? "on" : null; AutomationProperties.SetName(t.Value, t.Key + (t.Key == now ? ", tab, selected" : ", tab")); }
+
             foreach (var each in page.Children.Cast<FrameworkElement>())
             {
-                string tag = each.Tag as string; var card = each as Border;
-                if (tag == "Title") barTitle.Text = ((TextBlock)each).Text;
-                bool show = !compact || (tag != "Title" && (!cam || tag == tab));
+                string tag = each.Tag as string, where = Spot(each); var card = each as Border;
+                if (tag == "Title") barTitle.Text = ((TextBlock)each).Text; if (tag == "Sub") barSub.Text = ((TextBlock)each).Text;
+                bool show = tag != "Title" && tag != "Sub" && (cam ? where != null && where.Split('|').Contains(whole) : where == null || where == whole);
                 each.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                 if (card == null) continue;
-                card.Padding = compact ? new Thickness(14, 12, 14, 12) : new Thickness(20, 16, 20, 16);
-                foreach (var part in ((Panel)card.Child).Children.OfType<FrameworkElement>())
-                    if ("full".Equals(part.Tag) || "compact".Equals(part.Tag)) part.Visibility = "compact".Equals(part.Tag) == compact ? Visibility.Visible : Visibility.Collapsed;
+                card.Padding = cam ? new Thickness(0) : compact ? new Thickness(14, 12, 14, 12) : new Thickness(20, 16, 20, 16); card.BorderThickness = new Thickness(cam ? 0 : 1); card.Margin = new Thickness(0, 0, 0, cam ? 0 : 14);
+                if (cam) card.Background = null; else card.SetResourceReference(Border.BackgroundProperty, "Panel");
+                Settle((Panel)card.Child, cam, whole);
             }
-            foreach (var t in tabs) { t.Value.Tag = t.Key == tab ? "on" : null; AutomationProperties.SetName(t.Value, t.Key + (t.Key == tab ? " tab, selected" : " tab")); }
+            foreach (var each in Inside(page).Concat(Inside(dockHost)).ToList())
+            {
+                var strip = each as Strip; if (strip != null) foreach (var show in strip.Shows) show();
+                if (each is Tiles) each.InvalidateMeasure();
+                var fit = each.Tag as Action; if (fit != null && each is Grid) fit();
+            }
         }
 
-        // The picture normally sits in its card. In compact mode it moves above the tabs, so it stays in view while you scroll.
+        // Shows the parts of a card that belong on the open tab. Other pages show everything.
+        void Settle(Panel inside, bool tabbed, string now)
+        {
+            foreach (var part in inside.Children.OfType<FrameworkElement>())
+            {
+                string where = Spot(part); if (where == null) continue;
+                part.Visibility = !tabbed || where == now ? Visibility.Visible : Visibility.Collapsed; if (part is Panel) Settle((Panel)part, tabbed, now);
+            }
+        }
+
+        // The picture and its everyday controls live in a card of their own, and move out so they stay in view.
         void Pin()
         {
-            if (pinned != null) return;
-            foreach (var card in page.Children.OfType<Border>())
+            if (pinned == null) foreach (var card in page.Children.OfType<Border>())
             {
                 var home = (StackPanel)card.Child; var stand = home.Children.OfType<UserControl>().FirstOrDefault(); if (stand == null) continue;
-                pinnedHome = home; pinned = stand; home.Children.Remove(stand); stage.Children.Insert(0, stand);
-                var frame = (Border)stand.Content; frame.Margin = new Thickness(0); frame.CornerRadius = new CornerRadius(0);
-                return;
+                pinnedHome = home; pinned = stand; dock = home.Children.OfType<StackPanel>().First();
+                home.Children.Clear(); stage.Children.Insert(0, stand); dockHost.Child = dock; break;
             }
+            if (pinned == null) return;
+            var frame = (Border)pinned.Content; frame.Margin = new Thickness(0, 0, 0, compact ? 0 : 12); frame.CornerRadius = new CornerRadius(compact ? 0 : 12);
         }
 
         void Unpin()
         {
             if (pinned == null) return;
-            stage.Children.Remove(pinned); pinnedHome.Children.Insert(1, pinned);
-            var frame = (Border)pinned.Content; frame.Margin = new Thickness(0, 0, 0, 12); frame.CornerRadius = new CornerRadius(8);
-            pinned = null; pinnedHome = null;
+            stage.Children.Remove(pinned); dockHost.Child = null; pinnedHome.Children.Add(pinned); pinnedHome.Children.Add(dock);
+            pinned = null; pinnedHome = dock = null;
         }
 
         void Try(Action work)
@@ -549,21 +664,30 @@ namespace Deskside
             return b;
         }
 
+        static ToolTip Tip(string text) { return new ToolTip { Content = new TextBlock { Text = text, MaxWidth = 320 } }; }
+
+        // A small button with just an icon.
+        static Button Small(string icon, string name, Action click)
+        {
+            var b = Button(icon, false, click);
+            b.SetResourceReference(StyleProperty, "Icon"); b.ToolTip = name; ToolTipService.SetShowOnDisabled(b, true); AutomationProperties.SetName(b, name); return b;
+        }
+
         StackPanel Card(string heading, string hint)
         {
             var inside = new StackPanel();
-            if (heading != null) { var h = Text(heading, "Section"); h.Margin = new Thickness(0, 0, 0, hint == null ? 10 : 2); inside.Children.Add(h); }
-            if (hint != null) { var q = Text(hint, "Quiet"); q.Margin = new Thickness(0, 0, 0, 12); inside.Children.Add(q); }
+            if (heading != null) { var h = At(Text(heading, "Section"), "-"); h.Margin = new Thickness(0, 0, 0, hint == null ? 10 : 2); inside.Children.Add(h); }
+            if (hint != null) { var q = At(Text(hint, "Quiet"), "-"); q.Margin = new Thickness(0, 0, 0, 12); inside.Children.Add(q); }
             var card = new Border { Child = inside, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 14) };
             card.SetResourceReference(Border.BackgroundProperty, "Panel"); card.SetResourceReference(Border.BorderBrushProperty, "Line");
-            card.Tag = section; page.Children.Add(card);
+            At(card, spot); page.Children.Add(card);
             return inside;
         }
 
         void Header(string title, string sub)
         {
             var t = Text(title, "Title"); t.Tag = "Title"; page.Children.Add(t);
-            var s = Text(sub, "Quiet"); s.Margin = new Thickness(0, 2, 0, 20); page.Children.Add(s);
+            var s = Text(sub, "Quiet"); s.Tag = "Sub"; s.Margin = new Thickness(0, 2, 0, 20); page.Children.Add(s);
         }
 
         // label | slider | value | auto switch
@@ -579,11 +703,13 @@ namespace Deskside
             if (auto != null) { auto.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(auto, 3); g.Children.Add(auto); AutomationProperties.SetName(auto, label + " automatic"); }
             // In a narrow window the slider gets a full line of its own.
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.SizeChanged += delegate(object o, SizeChangedEventArgs e)
+            Action fit = delegate
             {
-                bool tight = e.NewSize.Width < 440;
+                bool tight = g.ActualWidth < (auto == null ? 250 : Wide ? 400 : 340); var c = g.ColumnDefinitions;
+                c[0].Width = new GridLength(116); c[2].Width = new GridLength(auto != null ? 70 : 50); c[3].Width = new GridLength(auto != null ? 78 : 0); value.Margin = new Thickness(0, 0, auto == null ? 0 : 14, 0);
                 Grid.SetRow(slider, tight ? 1 : 0); Grid.SetColumn(slider, tight ? 0 : 1); Grid.SetColumnSpan(slider, tight ? 4 : 1);
             };
+            g.SizeChanged += delegate { fit(); }; g.Tag = fit;
             return g;
         }
 
@@ -670,38 +796,47 @@ namespace Deskside
             Show((string)pick.Tag); foreach (var c in categories) c();
         }
 
-        // A category of effects or filters that folds out. Says how many are on, so a closed one hides nothing. Which ones are open is remembered.
-        WrapPanel Menu(Panel into, string key, string text, int count, Func<int> used) { Action again; return Menu(into, key, text, count, used, out again); }
-        WrapPanel Menu(Panel into, string key, string text, int count, Func<int> used, out Action again) { var inside = new WrapPanel { Margin = new Thickness(4, 2, 0, 8) }; again = Menu(into, inside, key, text, count, " effects", used, null); return inside; }
-        Action Menu(Panel into, Panel inside, string key, string text, int count, string kind, Func<int> used, Action also)
+        // One category of effects, filters or sliders. One shows at a time, picked from the row of buttons above them, and a dot marks the ones with something on.
+        Panel Menu(Panel into, string key, string text, int count, Func<int> used, bool shortNames, out Action again) { var inside = new Tiles { Margin = new Thickness(0, 2, 0, 8), Short = shortNames }; again = Menu(into, inside, key, text, count, " effects", used); return inside; }
+        Action Menu(Panel into, Panel inside, string set, string text, int count, string kind, Func<int> used)
         {
-            var b = new Button(); b.SetResourceReference(StyleProperty, "Category"); b.Margin = new Thickness(-14, 0, -8, 0); into.Children.Add(b); into.Children.Add(inside);
+            var strip = into.Children.OfType<Strip>().FirstOrDefault(); if (strip == null) into.Children.Add(strip = new Strip { Margin = new Thickness(0, 0, -6, 6) });
+            var pill = new Button(); pill.SetResourceReference(StyleProperty, "Pill"); pill.Click += delegate { settings.Picked[set] = text; saveSoon.Stop(); saveSoon.Start(); foreach (var each in strip.Shows) each(); scroller.ScrollToTop(); };
+            strip.Names.Add(text); strip.Children.Add(pill); into.Children.Add(inside);
             Action show = delegate
             {
-                bool open = settings.Open.Contains(key); int on = used == null ? 0 : used();
-                inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed; b.Tag = open ? "open" : on > 0 ? "closed around the page" : "closed";
-                b.Content = text + "  (" + count + ")" + (on > 0 ? "   " + on + " on" : "");
-                AutomationProperties.SetName(b, text + ", " + count + kind + (on > 0 ? ", " + on + " on" : "") + (open ? ", open" : ", closed"));
+                int on = used == null ? 0 : used(); strip.Visibility = strip.Names.Count > 1 ? Visibility.Visible : Visibility.Collapsed; bool open = Picked(set, strip.Names) == text;
+                inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed; pill.Tag = open ? "on" : null; pill.Content = text + (on > 0 ? "  \u2022" : "");
+                AutomationProperties.SetName(pill, text + ", " + count + kind + (on > 0 ? ", " + on + " on" : "") + (open ? ", selected" : ""));
             };
-            b.Click += delegate { if (!settings.Open.Remove(key)) settings.Open.Add(key); saveSoon.Stop(); saveSoon.Start(); show(); if (also != null) also(); };
-            show(); return show;
+            strip.Shows.Add(show); foreach (var each in strip.Shows) each(); return show;
+        }
+
+        // With many devices, only the cameras start unfolded, so the whole list fits.
+        bool Unfolded(string text)
+        {
+            string set; return settings.Picked.TryGetValue("list " + text, out set) ? set == "open" : !settings.Closed.Contains(text) && (text == "Cameras" || cameras.Count + audio.Count + inputs.Count <= 5);
         }
 
         // A category that opens and closes. Which ones are closed is remembered.
         void Group(string text, int count, string empty, Action fill)
         {
-            var b = new Button { Content = text + "  (" + count + ")" }; b.SetResourceReference(StyleProperty, "Category");
+            var b = new Button { Content = (text.StartsWith("Speakers") ? "Speakers" : text) + "  (" + count + ")" }; b.SetResourceReference(StyleProperty, "Category");
             var holder = new ListBoxItem { Content = b, Focusable = false }; holder.SetResourceReference(StyleProperty, "Bare"); nav.Items.Add(holder);
             int first = nav.Items.Count; fill(); if (count == 0) Empty(empty);
             var inside = nav.Items.Cast<ListBoxItem>().Skip(first).ToList();
             Action show = delegate
             {
-                bool open = !settings.Closed.Contains(text), here = inside.Any(i => (string)i.Tag == selected);
+                bool open = Unfolded(text), here = inside.Any(i => (string)i.Tag == selected);
                 foreach (var i in inside) i.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 b.Tag = open ? "open" : here ? "closed around the page" : "closed";
                 AutomationProperties.SetName(b, text + ", " + count + (count == 1 ? " device" : " devices") + (open ? ", open" : ", closed"));
             };
-            b.Click += delegate { if (!settings.Closed.Remove(text)) settings.Closed.Add(text); Try(settings.Save); show(); };
+            b.Click += delegate
+            {
+                settings.Picked["list " + text] = Unfolded(text) ? "closed" : "open";
+                Try(settings.Save); show();
+            };
             show(); categories.Add(show);
         }
         void Empty(string text) { var t = Text(text, "Quiet"); t.FontStyle = FontStyles.Italic; nav.Items.Add(new ListBoxItem { Content = t, IsEnabled = false, Focusable = false }); }
@@ -746,7 +881,7 @@ namespace Deskside
         {
             // A rescan re-selects the same camera; leave its page and preview alone.
             if (id == selected && id.StartsWith("cam:") && page.Children.Count > 0 && cameras.Any(c => "cam:" + c.Id == id && c.Controls.Count > 0)) return;
-            Unpin(); section = null;
+            Unpin(); spot = null;
             if (undoing != null && "Undo".Equals(undo.Content)) { undoing = null; noticeBar.Visibility = Visibility.Collapsed; }
             if (live != null && liveId == selected && page.Children.Count > 0)
             {
@@ -781,20 +916,20 @@ namespace Deskside
             page.Children.Add(Button("Reset to default settings", false, delegate { ResetCamera(cam, resets, refresh); }));
             ((Button)page.Children[page.Children.Count - 1]).HorizontalAlignment = HorizontalAlignment.Left; ((Button)page.Children[page.Children.Count - 1]).Margin = new Thickness(0, -8, 0, 18);
             Action advanced; Action stop = PreviewCards(cam, resets, out advanced);
-            section = "Adjustments";
+            spot = "Camera/Picture";
 
-            if (cam.Controls.Count == 0) Card("No adjustable settings", "This camera doesn't let Windows change its picture.");
+            if (cam.Controls.Count == 0) { Card("No adjustable settings", "This camera doesn't let Windows change its picture."); foreach (var t in Inside(page.Children[page.Children.Count - 1])) At(t, null); }
 
             foreach (var group in cam.Controls.GroupBy(c => c.Group))
             {
-                var card = Card(group.Key, group.Key == "Framing" ? "These move the webcam itself, for every app. Most webcams only pan and tilt once you zoom in." : null);
+                spot = "Camera/" + group.Key; var card = Card(group.Key, group.Key == "Framing" ? "These move the webcam itself, for every app. Most webcams only pan and tilt once you zoom in." : null);
                 foreach (var each in group)
                 {
                     var c = each; bool loading = false;
                     if (c.Choices != null) { card.Children.Add(ChoiceRow(cam, c, refreshers)); continue; }
                     var s = new Slider { Minimum = c.Min, Maximum = c.Max, SmallChange = c.Step, LargeChange = Math.Max(c.Step, (c.Max - c.Min) / 10) };
                     var shown = Text("", "Quiet");
-                    var auto = c.CanAuto && c.CanManual ? new CheckBox { Content = "Auto" } : null;
+                    var auto = c.CanAuto && c.CanManual ? new Toggle { Content = "Auto" } : null;
                     Action read = delegate
                     {
                         int v; bool a;
@@ -819,7 +954,7 @@ namespace Deskside
                     card.Children.Add(Row(c.Label, s, shown, auto));
                 }
             }
-            advanced(); LooksCard(cam, refresh);
+            spot = "Advanced"; advanced(); spot = "Camera/Looks"; LooksCard(cam, refresh); spot = null;
             onSlow = delegate { if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed) refresh(); };
             onLeave = delegate { stop(); Keep(); cam.Close(); };
         }
@@ -831,7 +966,7 @@ namespace Deskside
             Action<int> set = delegate(int v) { if (!c.Write(v, false)) Say(c.Label + " wasn't accepted by the camera."); now = -1; read(); Changed(cam); };
             if (c.Choices.Length == 2)
             {
-                var on = new CheckBox { Content = c.Label }; row.Children.Add(on); on.Click += delegate { set(on.IsChecked == true ? 1 : 0); };
+                var on = new Toggle { Content = c.Label }; row.Children.Add(on); on.Click += delegate { set(on.IsChecked == true ? 1 : 0); };
                 read = delegate { int v; bool a; on.IsEnabled = c.Read(out v, out a); on.IsChecked = on.IsEnabled && v == 1; };
             }
             else
@@ -858,22 +993,22 @@ namespace Deskside
             var before = cam.Snapshot(); var refused = new List<string>();
             foreach (var c in cam.Controls) if (!c.Reset()) refused.Add(c.Label);
             var undos = resets.Select(r => r()).ToList(); refresh(); Changed(cam);
-            Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters and looks are still here.",
+            Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters, looks and backgrounds are still here.",
                 delegate { ApplyLook(cam, before); foreach (var u in undos) u(); refresh(); Changed(cam); });
         }
 
         // Preview, filters and the pop-out window. Returns what turns the camera off.
         Action PreviewCards(Camera cam, List<Func<Action>> resets, out Action advanced)
         {
-            section = "Video";
-            var view = Card("Preview", null);
+            spot = "-";
+            var view = Card(null, null);
             var picture = new Image { Stretch = Stretch.Uniform }; AutomationProperties.SetName(picture, "Camera preview");
             const string offText = "Click here to start the preview";
             var off = new Button { Content = offText }; off.SetResourceReference(StyleProperty, "Start");
             var frame = new Border { Height = 340, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 12), Child = off };
             frame.SetResourceReference(Border.BackgroundProperty, "Ground"); frame.SetResourceReference(Border.BorderBrushProperty, "Line");
             // Holds the focus for the arrow keys; unlike a plain border, screen readers can see it.
-            var stand = new UserControl { Content = frame, Focusable = false }; stand.SetResourceReference(FocusVisualStyleProperty, "Focus"); view.Children.Add(stand);
+            var stand = new UserControl { Content = frame, Focusable = false }; stand.SetResourceReference(FocusVisualStyleProperty, "Focus"); view.Children.Add(stand); var under = new StackPanel(); view.Children.Add(under);
 
             Tune tune; if (!settings.Tunes.TryGetValue(cam.Id, out tune)) tune = new Tune();
             // The picture with thin lines over it, in thirds, for lining things up. Only seen here.
@@ -883,8 +1018,9 @@ namespace Deskside
             var modes = cam.Modes(); VideoMode quality; settings.Quality.TryGetValue(cam.Id, out quality);
             var usual = modes.OrderBy(m => Math.Abs(m.Height - 720) * 100 + Math.Abs(m.Fps - 30)).FirstOrDefault(); Action<VideoMode> pick = null;
             if (!modes.Any(m => m.Same(quality))) quality = usual;
+            string scene; settings.Backgrounds.TryGetValue(cam.Id, out scene); if (scene != null) scene = Backdrops.Known(scene) ?? "Soft blur";   // when the file has gone, the room still stays hidden
             CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null; bool watched = true;
-            var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); view.Children.Add(status);
+            var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); under.Children.Add(status);
             Action<bool> track = null; bool faceTold = false, handTold = false;
             int counted = 0, slowFor = 0; var meter = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; var since = new System.Diagnostics.Stopwatch();
             meter.Tick += delegate
@@ -892,6 +1028,7 @@ namespace Deskside
                 int now = preview.Count, fps = (int)Math.Round((now - counted) / since.Elapsed.TotalSeconds); counted = now; since.Restart();
                 slowFor = quality != null && fps < quality.Fps * 0.8 ? slowFor + 1 : 0;
                 if (!handTold && preview.Hands != null && preview.Hands.Problem != null) { handTold = true; Say(preview.Hands.Problem); }
+                string trouble = preview.Behind.Problem; if (trouble != null) { preview.Behind.Problem = null; Say(trouble); }
                 if (!faceTold && preview.Finder != null && preview.Finder.Problem != null) { faceTold = true; Say(preview.Finder.Problem); track(false); }
                 status.Text = preview.Width + " \u00D7 " + preview.Height + ", " + fps + " frames a second"
                     + (preview.Following && !preview.FaceInView ? ". Looking for a face" : "")
@@ -910,7 +1047,7 @@ namespace Deskside
             // Whether the picture is on screen, here or in its own window.
             Action look = null; look = delegate { looked = look; watched = picture.IsVisible && WindowState != WindowState.Minimized || popped != null && popped.IsVisible && popout != null && popout.WindowState != WindowState.Minimized; };
             picture.IsVisibleChanged += delegate { look(); };
-            Action<Image, bool> grab = delegate(Image image, bool wheelAlone)
+            Action<Image> grab = delegate(Image image)
             {
                 bool held = false, moved = false; Point from = new Point(); Framing began = null;
                 image.Cursor = Input.Cursors.SizeAll;
@@ -931,13 +1068,11 @@ namespace Deskside
                 image.LostMouseCapture += delegate { held = false; };
                 image.MouseWheel += delegate(object o, Input.MouseWheelEventArgs e)
                 {
-                    // On the page, the wheel alone keeps scrolling the page.
-                    if (!wheelAlone && (Input.Keyboard.Modifiers & Input.ModifierKeys.Control) == 0) return;
                     var at = e.GetPosition(image); e.Handled = true;
                     move(framing.ZoomTo(framing.Zoom * Math.Pow(1.1, e.Delta / 120.0), at.X / image.ActualWidth, at.Y / image.ActualHeight));
                 };
             };
-            grab(picture, false);
+            grab(picture);
             AutomationProperties.SetName(stand, "Camera picture. Arrow keys move it, plus and minus zoom.");
             stand.KeyDown += delegate(object o, Input.KeyEventArgs e)
             {
@@ -951,11 +1086,11 @@ namespace Deskside
                 else if (e.Key == Input.Key.Subtract || e.Key == Input.Key.OemMinus) move(framing.ZoomTo(framing.Zoom / 1.1));
                 else e.Handled = false;
             };
-            whole = Button("Show the whole picture", false, delegate { track(false); move(new Framing()); });
+            whole = Small("\uE9A6", "Show the whole picture", delegate { track(false); move(new Framing()); });
             zoom.ValueChanged += delegate { if (!zooming) move(framing.ZoomTo(zoom.Value / 100)); };
             showZoom();
 
-            var follow = new CheckBox { Content = "Follow my face", IsChecked = settings.FollowFace, Margin = new Thickness(0, 6, 0, 6) };
+            var follow = new Toggle { Content = "Follow my face", IsChecked = settings.FollowFace, Margin = new Thickness(0, 6, 22, 6) };
             track = delegate(bool on)
             {
                 follow.IsChecked = on;
@@ -985,7 +1120,7 @@ namespace Deskside
                 try
                 {
                     var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Tune = tune, Framing = framing, LockZoom = settings.LockZoom, Entry = EntryOf(cam.Id) };
-                    preview = p; p.Effects.On = settings.Effects.ToArray(); p.Gestures = settings.Playing();
+                    preview = p; p.Effects.On = settings.Effects.ToArray(); p.Gestures = settings.Playing(); p.Background = scene;
                     var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
                     p.FrameReady = delegate(byte[] pixels)
@@ -1007,41 +1142,38 @@ namespace Deskside
             Action flip = delegate { if (preview != null) stop(); else start(); };
             begin = delegate { if (preview == null) start(); };
             stand.Tag = flip; off.Click += delegate { flip(); }; toggle = Button("Turn on preview", true, flip);
-            photo = Button("Save a photo", false, delegate
+            photo = Small("\uE722", "Save a photo", delegate
             {
                 var still = BitmapFrame.Create(bitmap.Clone());
                 var ask = new Microsoft.Win32.SaveFileDialog { Filter = "PNG picture|*.png", FileName = "Photo " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") };
                 if (ask.ShowDialog(this) != true) return;
                 Try(delegate { var png = new PngBitmapEncoder(); png.Frames.Add(still); using (var f = File.Create(ask.FileName)) png.Save(f); });
             });
-            pop = Button("Open in its own window", false, delegate
+            pop = Small("\uE8A7", "Open in its own window", delegate
             {
                 if (popout != null) { popout.Activate(); return; }
                 popout = new Window { Title = "Deskside camera", Width = 800, Height = 640, Background = Brushes.Black, Content = popped = new Image { Source = bitmap, Stretch = Stretch.Uniform } };
-                Look.Frame(popout); grab(popped, true); popped.IsVisibleChanged += delegate { look(); }; popout.StateChanged += delegate { look(); };
+                Look.Frame(popout); grab(popped); popped.IsVisibleChanged += delegate { look(); }; popout.StateChanged += delegate { look(); };
                 popout.Closed += delegate { popout = null; popped = null; };
                 popout.Show();
             });
-            var buttons = new WrapPanel(); buttons.Children.Add(toggle); buttons.Children.Add(pop); buttons.Children.Add(photo); view.Children.Add(buttons);
-
-            view.Children.Add(Row("Zoom in", zoom, zoomed, null));
-            view.Children.Add(Text("Drag the picture to move it. Hold Ctrl and scroll to zoom, or double-click to see it all again.", "Quiet"));
-            whole.Margin = new Thickness(0, 8, 0, 8); whole.HorizontalAlignment = HorizontalAlignment.Left; view.Children.Add(whole);
-
-            view.Children.Add(follow);
-            view.Children.Add(Text("Moves the zoomed-in picture to keep you in the middle, anywhere the webcam can see. Zoom sets how close it stays. Dragging the picture turns this off. Faces are found on this PC and nothing is saved.", "Quiet"));
-            var hold = new CheckBox { Content = "Lock the zoom", IsChecked = settings.LockZoom, Margin = new Thickness(0, 6, 0, 6) };
+            var small = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; foreach (var b in new[] { whole, photo, pop }) small.Children.Add(b);
+            var first = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, -8, 4) }; DockPanel.SetDock(small, Dock.Right); first.Children.Add(small); first.Children.Add(toggle); under.Children.Add(first);
+            var zoomRow = Row("Zoom in", zoom, zoomed, null); zoomRow.Margin = new Thickness(0, 0, 0, 2); under.Children.Add(zoomRow);
+            var switches = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) }; under.Children.Add(switches); switches.Children.Add(follow);
+            var hold = new Toggle { Content = "Lock the zoom", IsChecked = settings.LockZoom, Margin = new Thickness(0, 6, 22, 6) };
             RoutedEventHandler holdSet = delegate { settings.LockZoom = hold.IsChecked == true; if (preview != null) preview.LockZoom = settings.LockZoom; Try(settings.Save); }; hold.Checked += holdSet; hold.Unchecked += holdSet;
-            view.Children.Add(hold); view.Children.Add(Text("Keeps your face the same size while following you: it zooms in as you move back and out as you come closer, as far as the zoom goes. Set the zoom you like and it holds that. If your face can't be seen, everything stays where it is. When off, the picture zooms out to look for you.", "Quiet"));
+            switches.Children.Add(hold);
 
-            var share = new CheckBox { Content = "Use in Discord, OBS and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 6) };
-            var how = Text("", "Quiet");
+            var share = new Toggle { Content = "Use in Discord, OBS and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 2) };
+            var pickIt = Text("", "Quiet"); pickIt.FontSize = 12;
             Action explain = delegate
             {
-                how.Text = share.IsChecked == true
+                pickIt.Text = share.IsChecked == true ? "In the other app, pick Deskside Camera as the camera." : "Adds a camera called Deskside Camera to your other apps.";
+                string how = share.IsChecked == true
                     ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. In OBS, add a Video Capture Device and pick Deskside Camera. If it isn't listed, restart that app. Your webcam turns on when the app needs it, and off again afterwards. You can close this window, but keep Deskside running."
                         + (entries.Count > 1 ? " Each of your webcams is also listed by its own name, starting with Deskside. Pick one of those to use that webcam." : "")
-                    : "Adds a camera called Deskside Camera that shows this picture with its filters and effects.";
+                    : "Adds a camera called Deskside Camera that shows this picture with its filters and effects."; share.ToolTip = Tip(how); pickIt.ToolTip = Tip(how);
             };
             share.Click += delegate
             {
@@ -1055,8 +1187,13 @@ namespace Deskside
                 if (preview != null) preview.Pipe = share.IsChecked == true ? pipe : null;
                 explain();
             };
-            explain(); view.Children.Add(share); view.Children.Add(how);
+            explain(); under.Children.Add(share); under.Children.Add(pickIt); pickIt.Margin = new Thickness(45, 0, 0, 0);
 
+            follow.ToolTip = Tip("Keeps you in the middle as you move, by moving the zoomed-in picture. Dragging the picture turns this off. Faces are found on this PC and nothing is saved.");
+            hold.ToolTip = Tip("While following you, keeps your face the same size as you move back and forward. When off, the picture zooms out to look for you if it loses your face.");
+            picture.ToolTip = Tip("Drag to move the picture, scroll to zoom, double-click to see it all."); ToolTipService.SetInitialShowDelay(picture, 1200);
+
+            spot = "Camera/Quality";
             if (modes.Count > 0)
             {
                 var q = Card("Quality", "What the webcam sends to Deskside, up to 4K. Only what this webcam can do is listed. Discord and other apps pick their own size for the call, so others may see less than this.");
@@ -1088,12 +1225,13 @@ namespace Deskside
                 q.Children.Add(h1); q.Children.Add(sizes); q.Children.Add(h2); q.Children.Add(rates);
             }
 
-            section = "Effects";
-            var fx = Card("Special effects", "Tap one while your camera is on. It plays once over your picture. Right-click one to choose its hotkey.");
+            spot = "Effects|Keep on";
+            var fx0 = Card("Special effects", "Tap one while your camera is on. It plays once over your picture. Right-click one to choose its hotkey.");
+            var fx = At(new StackPanel(), "Effects"); fx0.Children.Add(fx);
             CheckBox keys = null; var names = new List<Action>(); Action rename = delegate { foreach (var n in names) n(); keys.IsChecked = settings.EffectShortcuts; };
             foreach (var set in EffectEngine.BurstGroups)
             {
-              var once = Menu(fx, "once " + set.Key, set.Key, set.Value.Length, null);
+              Action again; var once = Menu(fx, "once", set.Key, set.Value.Length, null, true, out again);
               foreach (string each in set.Value)
               {
                 string burst = each; int i = Array.IndexOf(EffectEngine.Bursts, burst);
@@ -1111,20 +1249,23 @@ namespace Deskside
                 b.KeyDown += delegate(object o, Input.KeyEventArgs e) { if (e.Key == Input.Key.Apps || (e.Key == Input.Key.System && e.SystemKey == Input.Key.F10 && Input.Keyboard.Modifiers == Input.ModifierKeys.Shift)) { e.Handled = true; RecordHotkey(burst, rename); } };
               }
             }
-            keys = new CheckBox { Content = "Hotkeys work from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 10, 0, 14) };
+            keys = new Toggle { Content = "Hotkeys work from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 10, 0, 14) };
             keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); rename(); };
             fx.Children.Add(keys);
-            GestureRows(fx, delegate { if (preview != null) preview.Gestures = settings.Playing(); });
-            var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 12, 0, 6); fx.Children.Add(stay);
-            fx.Children.Add(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"));
+            var byHand = new StackPanel { Margin = new Thickness(0, 2, 0, 0) }; Menu(fx, byHand, "once", "Hand gestures", Gestures.All.Length, " gestures", null);
+            GestureRows(byHand, delegate { if (preview != null) preview.Gestures = settings.Playing(); });
+            Action onlyKeys = delegate { keys.Visibility = byHand.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }; fx.Children.OfType<Strip>().First().Shows.Add(onlyKeys); onlyKeys();
+            fx = At(new StackPanel(), "Keep on"); fx0.Children.Add(fx);
+            var stay = At(Text("Keep on", null), "-"); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 12, 0, 6); fx.Children.Add(stay);
+            fx.Children.Add(At(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"), "-"));
             var lasting = new List<CheckBox>();
             foreach (var set in EffectEngine.Groups)
             {
-              var here = set.Value; Action count; var some = Menu(fx, "keep " + set.Key, set.Key, here.Length, delegate { return here.Count(settings.Effects.Contains); }, out count);
+              var here = set.Value; Action count; var some = Menu(fx, "keep", set.Key, here.Length, delegate { return here.Count(settings.Effects.Contains); }, false, out count);
               foreach (string each in set.Value)
               {
                 string name = each;
-                var c = new CheckBox { Content = name, IsChecked = settings.Effects.Contains(name), Width = 160, Margin = new Thickness(0, 4, 0, 4) };
+                var c = new Toggle { Content = name, IsChecked = settings.Effects.Contains(name), Width = 160, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) };
                 RoutedEventHandler flick = delegate
                 {
                     settings.Effects.Remove(name); if (c.IsChecked == true) settings.Effects.Add(name);
@@ -1137,10 +1278,10 @@ namespace Deskside
             var none = Button("Turn off all effects", false, delegate { foreach (var c in lasting) c.IsChecked = false; }); none.HorizontalAlignment = HorizontalAlignment.Left; none.Margin = new Thickness(0, 12, 0, 0); fx.Children.Add(none);
             ready(false);
 
-            section = "Filters";
+            spot = "Filters|Adjust";
             var card = Card("Filters", "Filters show here, in the pop-out window and in Deskside Camera. An app that uses the webcam directly still gets the plain picture.");
-            var chips = new StackPanel { Tag = "full" }; card.Children.Add(chips);
-            var rows = new StackPanel { Tag = "compact" }; card.Children.Add(rows);   // the same filters as a list
+            var ready0 = At(new StackPanel(), "Filters"); card.Children.Add(ready0);
+            var chips = new StackPanel(); ready0.Children.Add(chips);
             var sliders = new List<Action>(); var folded = new List<Action>(); Action fill = null;
             Action<Filter> use = delegate(Filter f)
             {
@@ -1150,45 +1291,36 @@ namespace Deskside
             fill = delegate
             {
                 foreach (var a in folded) a();
-                chips.Children.Clear(); rows.Children.Clear(); var folds = new List<Action>(); Action refold = delegate { foreach (var a in folds) a(); };
+                chips.Children.Clear();
                 foreach (var set in Filter.Sets.Select(x => new { Name = x.Key, All = x.Value.AsEnumerable() }).Concat(new[] { new { Name = "My filters", All = settings.Filters.OrderBy(p => p.Key).AsEnumerable() } }))
                 {
                   if (!set.All.Any()) continue;
                   var plain = new Filter(); var all = set.All.Where(x => !x.Value.Same(plain)).ToList(); Func<int> used = delegate { return all.Any(x => x.Value.Same(filter)) ? 1 : 0; };
-                  var some = new WrapPanel { Margin = new Thickness(4, 2, 0, 8) }; folds.Add(Menu(chips, some, "filter " + set.Name, set.Name, all.Count, " filters", used, refold));
-                  var list = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; folds.Add(Menu(rows, list, "filter " + set.Name, set.Name, all.Count, " filters", used, refold));
+                  var some = new Tiles { Margin = new Thickness(0, 2, 0, 8), Short = set.Name != "My filters" }; Menu(chips, some, "filter", set.Name, all.Count, " filters", used);
                   foreach (var each in set.All)
                   {
                     var f = each.Value; string name = each.Key; bool mine = settings.Filters.ContainsKey(name) && settings.Filters[name] == f, on = f.Same(filter);
                     Action choose = delegate { use(f.Copy()); foreach (var s in sliders) s(); fill(); };
-                    var line = new DockPanel(); list.Children.Add(line);
-                    if (mine)
-                    {
-                        var drop = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
-                        drop.Padding = new Thickness(9, 5, 9, 5); drop.Margin = new Thickness(6, 4, 0, 4); drop.ToolTip = "Delete " + name; AutomationProperties.SetName(drop, "Delete " + name); DockPanel.SetDock(drop, Dock.Right); line.Children.Add(drop);
-                    }
-                    var choice = new Button { Content = name, Tag = on ? "on" : null }; choice.SetResourceReference(StyleProperty, "Choice"); choice.Click += delegate { choose(); };
-                    AutomationProperties.SetName(choice, name + (on ? ", selected" : "")); line.Children.Add(choice);
                     var chip = Button(name, on, choose);
                     AutomationProperties.SetName(chip, name + (on ? ", selected" : ""));
-                    some.Children.Add(chip);
-                    if (!mine) continue;
-                    chip.Margin = new Thickness(0, 0, 2, 8);
+                    if (!mine) { some.Children.Add(chip); continue; }
+                    var both = new DockPanel(); some.Children.Add(both); chip.Margin = new Thickness(0, 0, 2, 8);
                     var remove = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
                     remove.Padding = new Thickness(9, 7, 9, 7); remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
-                    some.Children.Add(remove);
+                    DockPanel.SetDock(remove, Dock.Right); both.Children.Add(remove); both.Children.Add(chip);
                   }
                 }
             };
             fill();
-            var mirror = new CheckBox { Content = "Mirror the picture", IsChecked = settings.Mirror, Margin = new Thickness(0, 4, 0, 8) };
+            var mirror = new Toggle { Content = "Mirror the picture", IsChecked = settings.Mirror, Margin = new Thickness(0, 6, 22, 6) };
             mirror.Click += delegate { settings.Mirror = mirror.IsChecked == true; if (preview != null) preview.Mirror = settings.Mirror; Try(settings.Save); };
-            card.Children.Add(mirror);
+            switches.Children.Add(mirror);
+            var adjust = At(new StackPanel(), "Adjust"); card.Children.Add(adjust); card = adjust;
 
-            var hand = Text("Adjust it yourself", null); hand.FontWeight = FontWeights.SemiBold; hand.Margin = new Thickness(0, 10, 0, 4); card.Children.Add(hand);
+            var hand = At(Text("Adjust it yourself", null), "-"); hand.FontWeight = FontWeights.SemiBold; hand.Margin = new Thickness(0, 10, 0, 4); card.Children.Add(hand);
             foreach (var group in Filter.All.GroupBy(x => x.Group))
             {
-                var inside = new StackPanel { Margin = new Thickness(4, 2, 0, 8) }; var here = group.ToList(); folded.Add(Menu(card, inside, "adjust " + group.Key, group.Key, here.Count, " sliders", delegate { return here.Count(x => filter.Get(x.Key) != 0); }, null));
+                var inside = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; var here = group.ToList(); folded.Add(Menu(card, inside, "adjust", group.Key, here.Count, " sliders", delegate { return here.Count(x => filter.Get(x.Key) != 0); }));
                 foreach (var each in group)
                 {
                     var x = each; bool loading = false;
@@ -1215,6 +1347,8 @@ namespace Deskside
             }));
             card.Children.Add(row);
 
+            Action<string> behind = BackgroundCard(cam, delegate { return scene; }, delegate(string key) { scene = key; if (preview != null) preview.Background = key; }, delegate { if (preview != null) preview.Behind.Release(1500); });
+
             Action<Filter, Framing, bool, bool, VideoMode, List<string>> put = delegate(Filter f, Framing place, bool flipped, bool following, VideoMode size, List<string> on)
             {
                 use(f.Copy()); foreach (var s in sliders) s(); fill();
@@ -1235,6 +1369,7 @@ namespace Deskside
             thirds.Visibility = tune.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed; tuneNow = delegate { return tune; }; tuneTo = retune;
             advanced = delegate { AdvancedCard(delegate { return tune; }, retune, tuned); };
 
+            resets.Add(delegate { string was = scene; behind(null); return delegate { behind(was); }; });
             resets.Add(delegate
             {
                 var t = tune; retune(new Tune()); return delegate { retune(t); };
@@ -1246,6 +1381,78 @@ namespace Deskside
                 return delegate { hold.IsChecked = held; put(f, place, flipped, following, size, on); };
             });
             return stop;
+        }
+
+        // What shows behind the person. Returns what picks another one, or none.
+        Action<string> BackgroundCard(Camera cam, Func<string> now, Action<string> show, Action release)
+        {
+            spot = "Background"; var card = Card("Background", "Takes your room out of the picture and puts something else behind you. It works on this PC, and nothing is sent anywhere.");
+            var on = new Toggle { Content = "Remove my background", Margin = new Thickness(0, 4, 0, 8) }; card.Children.Add(on); on.ToolTip = Tip("Finds you in the picture and hides everything else. An even light from the front gives the cleanest edges.");
+            var marks = new Dictionary<string, Action>(); var counts = new List<Action>(); Action<string> use = null;
+            use = delegate(string key)
+            {
+                key = Backdrops.Known(key); show(key); on.IsChecked = key != null; if (key == null) settings.Backgrounds.Remove(cam.Id); else { settings.Backgrounds[cam.Id] = key; settings.LastBackground = key; }
+                saveSoon.Stop(); saveSoon.Start(); foreach (var a in marks.Values) a(); foreach (var a in counts) a();
+            };
+            on.Click += delegate { use(on.IsChecked == true ? Backdrops.Known(settings.LastBackground) ?? "Soft blur" : null); }; on.IsChecked = now() != null;
+            Func<string, string, Button> tile = delegate(string key, string name)
+            {
+                var image = new Image { Source = Thumbs.Blank, Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality); bool asked = false;
+                image.SizeChanged += delegate { image.Clip = new RectangleGeometry(new Rect(0, 0, image.ActualWidth, image.ActualHeight), 5, 5); };
+                image.IsVisibleChanged += delegate { if (image.IsVisible && !asked) { asked = true; Thumbs.Want(key, delegate(BitmapSource b) { image.Source = b; }); } };
+                var under = new TextBlock { Text = name, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(2, 4, 2, 0) };
+                var line = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), IsHitTestVisible = false }; line.SetResourceReference(Border.BorderBrushProperty, "Line"); var framed = new Grid(); framed.Children.Add(image); framed.Children.Add(line);
+                var both = new StackPanel(); both.Children.Add(framed); both.Children.Add(under); var b1 = Button("", false, delegate { use(key); }); b1.SetResourceReference(StyleProperty, "Scene"); b1.Content = both; b1.Margin = new Thickness(-4, 0, 4, 2); b1.ToolTip = name;
+                Action mark = delegate { bool picked = now() == key; b1.Tag = picked ? "on" : null; AutomationProperties.SetName(b1, name + (picked ? ", selected" : "")); }; mark(); marks[key] = mark; return b1;
+            };
+            Func<string, IEnumerable<string>, Tiles> group = delegate(string name, IEnumerable<string> all)
+            {
+                var keys = all.ToList(); var some = new Tiles { Pictures = true, Margin = new Thickness(0, 2, -6, 8) }; counts.Add(Menu(card, some, "background", name, keys.Count, " backgrounds", delegate { return keys.Contains(now()) ? 1 : 0; })); foreach (string k in keys) some.Children.Add(tile(k, k)); return some;
+            };
+            group("Simple", Backdrops.Simple); group("Still", Places.Still.Select(p => p.Name)); group("Animated", Places.Moving.Select(p => p.Name));
+
+            // The user's own. Files are copied, so the originals can go anywhere.
+            var mine = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; var own = new Tiles { Pictures = true, Margin = new Thickness(0, 0, -6, 0) }; var tip = Text("Add pictures, GIFs or videos. They fill the picture and repeat by themselves.", "Quiet"); tip.Margin = new Thickness(0, 0, 0, 8);
+            Action fill = null; Button add = null; add = Button("Add your own", true, delegate
+            {
+                var ask = new Microsoft.Win32.OpenFileDialog { Filter = Backdrops.Choice, Multiselect = true, Title = "Pick pictures, GIFs or videos" }; if (ask.ShowDialog(this) == true) AddBackgrounds(ask.FileNames, add, delegate(string name) { fill(); if (name != null) use("mine:" + name); });
+            });
+            add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 0, 0, 10); mine.Children.Add(add); mine.Children.Add(tip); mine.Children.Add(own);
+            fill = delegate
+            {
+                foreach (string k in marks.Keys.Where(k => k.StartsWith("mine:")).ToList()) marks.Remove(k); own.Children.Clear(); var files = new List<string>(); Try(delegate { files = Backdrops.Mine(); }); tip.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                foreach (string each in files)
+                {
+                    string name = each, key = "mine:" + name; var both = new Grid(); both.Children.Add(tile(key, Path.GetFileNameWithoutExtension(name)));
+                    var remove = Button("\u00D7", false, delegate { RemoveBackground(name, now() == key, use, release, fill); }); remove.Padding = new Thickness(7, 1, 7, 3); remove.Margin = new Thickness(0, 6, 12, 0); remove.HorizontalAlignment = HorizontalAlignment.Right; remove.VerticalAlignment = VerticalAlignment.Top; remove.ToolTip = "Remove " + name; AutomationProperties.SetName(remove, "Remove " + name);
+                    both.Children.Add(remove); own.Children.Add(both);
+                }
+            };
+            fill(); counts.Add(Menu(card, mine, "background", "My own", Backdrops.Mine().Count, " backgrounds", delegate { return (now() ?? "").StartsWith("mine:") ? 1 : 0; }));
+            return use;
+        }
+
+        // Copying a long video can take a moment, so it happens aside.
+        internal void AddBackgrounds(string[] files, Button button, Action<string> done)
+        {
+            button.IsEnabled = false; button.Content = "Adding\u2026"; string last = null; var refused = new List<string>();
+            Thumbs.Later(delegate
+            {
+                foreach (string f in files) try { last = Backdrops.Add(f); } catch (Exception e) { refused.Add(Path.GetFileName(f) + ": " + e.Message.Trim()); }
+                Dispatcher.BeginInvoke((Action)delegate { button.IsEnabled = true; button.Content = "Add your own"; done(last); if (refused.Count > 0) Say("Couldn't add " + string.Join(" ", refused)); });
+            });
+        }
+
+        // The file is only set aside at first, so Undo can bring it back.
+        void RemoveBackground(string name, bool inUse, Action<string> use, Action release, Action fill)
+        {
+            string file = Path.Combine(Backdrops.Folder, name), aside = file + ".removed"; if (inUse) { release(); use(null); }
+            Try(delegate
+            {
+                Backdrops.Tidy(); for (int i = 0; ; i++) try { File.Move(file, aside); break; } catch (IOException) { if (i == 10) throw; System.Threading.Thread.Sleep(60); }
+                Thumbs.Forget("mine:" + name); fill();
+                Say(Path.GetFileNameWithoutExtension(name) + " is removed from Deskside. Your original file is still where it was.", delegate { File.Move(aside, file); fill(); if (inUse) use("mine:" + name); });
+            });
         }
 
         static ImageSource Thirds(int w, int h)
@@ -1284,10 +1491,10 @@ namespace Deskside
             place.Children.Add(Switch("Show lines in the preview", "grid", now, set, refreshers));
             place.Children.Add(Text("Fix bent edges is for wide-angle webcams, where straight lines curve. The lines only show here, never in your calls.", "Quiet"));
         }
-        StackPanel Fold(StackPanel card, string name, List<Action> refreshers, Func<Tune> now, params string[] keys) { var inside = new StackPanel { Margin = new Thickness(4, 2, 0, 8) }; refreshers.Add(Menu(card, inside, "advanced " + name, name, keys.Length, " settings", delegate { return keys.Count(k => now().Get(k) != 0); }, null)); return inside; }
+        StackPanel Fold(StackPanel card, string name, List<Action> refreshers, Func<Tune> now, params string[] keys) { var inside = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; refreshers.Add(Menu(card, inside, "advanced", name, keys.Length, " settings", delegate { return keys.Count(k => now().Get(k) != 0); })); return inside; }
         UIElement Switch(string label, string key, Func<Tune> now, Action<Tune> set, List<Action> refreshers)
         {
-            var on = new CheckBox { Content = label, Margin = new Thickness(0, 6, 0, 6) }; Action read = delegate { on.IsChecked = now().Get(key) > 0; }; read(); refreshers.Add(read); on.Click += delegate { set(now().With(key, on.IsChecked == true ? 1 : 0)); }; return on;
+            var on = new Toggle { Content = label, Margin = new Thickness(0, 6, 0, 6) }; Action read = delegate { on.IsChecked = now().Get(key) > 0; }; read(); refreshers.Add(read); on.Click += delegate { set(now().With(key, on.IsChecked == true ? 1 : 0)); }; return on;
         }
         UIElement Amount(string label, string key, int min, int max, Func<int, string> show, Func<Tune> now, Action<Tune> set, List<Action> refreshers)
         {
@@ -1309,11 +1516,11 @@ namespace Deskside
         // The switch for hand gestures, and what each one plays. A row opens to every special effect.
         void GestureRows(Panel fx, Action changed)
         {
-            var title = Text("Hand gestures", null); title.FontWeight = FontWeights.SemiBold; title.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(title);
-            fx.Children.Add(Text("Hold a gesture up to the camera for a moment and its effect plays from your hand. Lower your hand to do it again.", "Quiet"));
-            var on = new CheckBox { Content = "Play effects when I make a gesture", IsChecked = settings.Gestures, Margin = new Thickness(0, 4, 0, 6) }; fx.Children.Add(on);
-            var kinds = Gestures.All; var list = new StackPanel { Margin = new Thickness(4, 2, 0, 14) }; var refresh = new List<Action>(); string open = null;
-            Menu(fx, list, "gestures", "What each gesture plays", kinds.Length, " gestures", null, null);
+            var title = At(Text("Hand gestures", null), "-"); title.FontWeight = FontWeights.SemiBold; title.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(title);
+            fx.Children.Add(At(Text("Hold a gesture up to the camera for a moment and its effect plays from your hand. Lower your hand to do it again.", "Quiet"), "-"));
+            var on = new Toggle { Content = "Play effects when I make a gesture", IsChecked = settings.Gestures, Margin = new Thickness(0, 4, 0, 6) }; fx.Children.Add(on);
+            var kinds = Gestures.All; var list = new StackPanel { Margin = new Thickness(0, 2, 0, 14) }; var refresh = new List<Action>(); string open = null;
+            fx.Children.Add(list);
             on.Click += delegate { settings.Gestures = on.IsChecked == true; Try(settings.Save); list.IsEnabled = settings.Gestures; changed(); }; list.IsEnabled = settings.Gestures;
             foreach (var each in kinds)
             {
@@ -1398,7 +1605,7 @@ namespace Deskside
             bool loading = false;
             var level = Card("Volume", null);
             var s = new Slider { Minimum = 0, Maximum = 100, SmallChange = 2, LargeChange = 10 };
-            var shown = Text("", "Quiet"); var mute = new CheckBox { Content = "Mute" };
+            var shown = Text("", "Quiet"); var mute = new Toggle { Content = "Mute" };
             Action read = delegate { loading = true; s.Value = a.Volume; shown.Text = a.Volume + "%"; mute.IsChecked = a.Muted; loading = false; };
             s.ValueChanged += delegate { if (!loading) Try(delegate { a.Volume = (int)Math.Round(s.Value); shown.Text = a.Volume + "%"; }); };
             mute.Click += delegate { Try(delegate { a.Muted = mute.IsChecked == true; }); };
@@ -1445,12 +1652,13 @@ namespace Deskside
         void SettingsPage()
         {
             Header("Settings", "Your camera, sound and settings stay on this PC. Deskside has no account and only goes online for updates and their release notes.");
+            spot = "Settings/General";
             var memory = Card("Your camera settings", "When on, Deskside opens with the filter, effects, zoom, quality and webcam settings you last used, also after an update. When off, filters, effects, zoom and quality start at their defaults each time, and the webcam's own settings are left alone. Saved filters and looks always stay.");
-            var remember = new CheckBox { Content = "Remember my settings", IsChecked = settings.Remember };
+            var remember = new Toggle { Content = "Remember my settings", IsChecked = settings.Remember };
             RoutedEventHandler rememberSet = delegate { settings.Remember = remember.IsChecked == true; Try(settings.Save); }; remember.Checked += rememberSet; remember.Unchecked += rememberSet;
             memory.Children.Add(remember);
             var card = Card("Mute shortcut", "Press Ctrl+Alt+M anywhere to mute or unmute the microphone Windows is using. Works while Deskside is open.");
-            var on = new CheckBox { Content = "Use Ctrl+Alt+M", IsChecked = settings.MuteShortcut };
+            var on = new Toggle { Content = "Use Ctrl+Alt+M", IsChecked = settings.MuteShortcut };
             on.Click += delegate
             {
                 bool want = on.IsChecked == true;
@@ -1460,20 +1668,20 @@ namespace Deskside
             };
             card.Children.Add(on);
             var closing = Card("Closing the window", "When on, the X hides the window and Deskside keeps running by the clock on the taskbar, with the camera too if it's on. Click its icon there to open it, or right-click it to quit.");
-            var stayOn = new CheckBox { Content = "Keep running when I close the window", IsChecked = settings.KeepRunning, Margin = new Thickness(0, 0, 0, 12) };
+            var stayOn = new Toggle { Content = "Keep running when I close the window", IsChecked = settings.KeepRunning, Margin = new Thickness(0, 0, 0, 12) };
             RoutedEventHandler staySet = delegate { settings.KeepRunning = stayOn.IsChecked == true; Try(settings.Save); }; stayOn.Checked += staySet; stayOn.Unchecked += staySet;
             var quit = Button("Quit Deskside", false, Quit); quit.HorizontalAlignment = HorizontalAlignment.Left; closing.Children.Add(stayOn); closing.Children.Add(quit);
-            Card("Running alongside Logi Tune", "Both apps control the same devices. If a camera setting jumps back, Logi Tune may be putting its own value back, so close it while you use Deskside.");
-            var news = Card("Updates", "New versions come from Deskside's page on GitHub. Deskside checks every 5 minutes, tells you when there's an update, then closes, installs it and opens again. It never does that while your camera is on.");
+            spot = "Settings/About"; Card("Running alongside Logi Tune", "Both apps control the same devices. If a camera setting jumps back, Logi Tune may be putting its own value back, so close it while you use Deskside.");
+            spot = "Settings/Updates"; var news = Card("Updates", "New versions come from Deskside's page on GitHub. Deskside checks every 5 minutes, tells you when there's an update, then closes, installs it and opens again. It never does that while your camera is on.");
             var state = Text("", "Quiet"); state.Margin = new Thickness(0, 6, 0, 0); AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
-            var own = new CheckBox { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
+            var own = new Toggle { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
             RoutedEventHandler ownSet = delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); }; own.Checked += ownSet; own.Unchecked += ownSet;
             var look = Button("Check for updates", false, delegate { CheckForUpdate(false, delegate(string s) { state.Text = s; }); }); look.HorizontalAlignment = HorizontalAlignment.Left;
             news.Children.Add(own); news.Children.Add(look); news.Children.Add(state);
             var changes = Card("What's new", null); newsCard = (FrameworkElement)changes.Parent; var notes = new StackPanel(); Button open = null;
             open = Button(newsOpen ? "Hide" : "Show what's new", false, delegate { newsOpen = !newsOpen; open.Content = newsOpen ? "Hide" : "Show what's new"; FillNews(notes); });
             open.HorizontalAlignment = HorizontalAlignment.Left; changes.Children.Add(open); changes.Children.Add(notes); FillNews(notes);
-            Card("About Deskside", null).Children.Add(Text(Look.Credit + ". Version " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3), null));
+            spot = "Settings/About"; Card("About Deskside", null).Children.Add(Text(Look.Credit + ". Version " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + Look.Stage, null)); spot = null;
         }
 
         // ---- shortcut and plug events
@@ -1606,13 +1814,15 @@ namespace Deskside
 
         internal IEnumerable<string> PageIds { get { return nav.Items.Cast<ListBoxItem>().Where(i => i.Tag != null).Select(i => (string)i.Tag); } }
         internal void Select(string id) { nav.SelectedItem = nav.Items.Cast<ListBoxItem>().First(i => (string)i.Tag == id); }
-        // For the layout check: the list, a tab of the last camera, or the first page of a kind.
+        // For the layout check: the list, or the last camera or first page of a kind.
         internal void ShowCompact(string step)
         {
-            bool isTab = tabNames.Contains(step); browsing = step == "list"; if (isTab) tab = step;
-            if (!browsing) { var ids = PageIds.Where(i => i.StartsWith(isTab ? "cam:" : step)).ToList(); if (ids.Count > 0) Select(ids.Last()); }
+            browsing = step == "list"; if (!browsing) { var ids = PageIds.Where(i => i.StartsWith(step)).ToList(); if (ids.Count > 0) Select(ids.Last()); }
             Arrange();
         }
+        internal IEnumerable<string> Desk(string tab) { PickPart("tab", tab); return subs.Children.Cast<Button>().Select(b => (string)b.Content).ToList(); }
+        internal void DeskPart(string tab, string part) { PickPart(tab == "Background" ? "background" : tab, part); }
+        internal List<string> DeskTabs { get { return TabsHere(); } }
         internal FrameworkElement Page { get { return page; } }
         internal bool InputsReady { get { return !inputsLoading; } }
     }
@@ -1638,6 +1848,10 @@ namespace Deskside
         }
 
         // Draws each page of this window (not the desktop) to PNG files, for checking the layout. The camera stays off.
+        static List<string> Steps(MainWindow window)
+        {
+            return window.DeskTabs.SelectMany(t => { var parts = t == "Background" ? new List<string> { "Simple", "Still", "Animated", "My own" } : window.Desk(t).ToList(); return parts.Count == 0 ? new[] { t } : parts.Select(p => t + "/" + p); }).ToList();
+        }
         static async Task Screens(Application app, MainWindow window, string folder)
         {
             Directory.CreateDirectory(folder);
@@ -1652,29 +1866,42 @@ namespace Deskside
                 int n = 0;
                 foreach (string id in window.PageIds.ToList())
                 {
-                    window.Width = narrow ? 660 : 1060;
+                    window.Width = narrow ? 960 : 1200; window.Height = narrow ? 620 : 780;
                     window.Select(id);
                     await Task.Delay(120);
-                    // Camera pages are long, so draw the whole page instead of just the visible part.
-                    foreach (var root in id.StartsWith("cam:") ? new[] { (FrameworkElement)window.Content, window.Page } : new[] { (FrameworkElement)window.Content })
+                    // Each tab of a camera, and each part of a tab.
+                    foreach (string step in id.StartsWith("cam:") ? Steps(window) : new List<string> { "" })
                     {
-                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth + 80, (int)root.ActualHeight + 80, 96, 96, PixelFormats.Pbgra32);
+                    if (step != "") { var part = step.Split('/'); window.Desk(part[0]); if (part.Length > 1) window.DeskPart(part[0], part[1]); await Task.Delay(120); while (Thumbs.Busy) await Task.Delay(50); }
+                    var root = (FrameworkElement)window.Content;
+                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                     var back = new DrawingVisual();
-                    using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth + 80, root.ActualHeight + 80));
+                    using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
                     bitmap.Render(back); bitmap.Render(root);
                     var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-                    using (var f = File.Create(Path.Combine(folder, (narrow ? "narrow-" : "wide-") + (n++).ToString("00") + "-" + id.Split(':')[0] + ".png"))) png.Save(f);
+                    using (var f = File.Create(Path.Combine(folder, (narrow ? "narrow-" : "wide-") + (n++).ToString("00") + "-" + id.Split(':')[0] + (step == "" ? "" : "-" + step.Replace("/", "-")) + ".png"))) png.Save(f);
                     }
                 }
             }
-            window.SetCompact(true); window.Width = 430; window.Height = 800;
-            foreach (string step in new[] { "list", "Adjustments", "Filters", "Effects", "Video", "aud:", "settings" })
+            window.SetCompact(true);
+            foreach (bool small in new[] { false, true })
             {
-                window.ShowCompact(step); await Task.Delay(150); var root = (FrameworkElement)window.Content;
-                var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32); var back = new DrawingVisual();
-                using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
-                bitmap.Render(back); bitmap.Render(root); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-                using (var f = File.Create(Path.Combine(folder, "compact-" + step.TrimEnd(':') + ".png"))) png.Save(f);
+                window.Width = small ? 380 : 430; window.Height = small ? 560 : 800;
+                foreach (string page in new[] { "list", "cam:", "aud:", "settings" })
+                {
+                    window.ShowCompact(page); await Task.Delay(150);
+                    var steps = page == "cam:" ? Steps(window) : new List<string> { "" };
+                    if (page == "settings") steps = new List<string> { "Settings/General", "Settings/Updates", "Settings/About" };
+                    foreach (string step in steps)
+                    {
+                        if (step != "") { var part = step.Split('/'); if (page == "cam:") window.Desk(part[0]); if (part.Length > 1) window.DeskPart(part[0], part[1]); }
+                        await Task.Delay(120); while (Thumbs.Busy) await Task.Delay(50); var root = (FrameworkElement)window.Content;
+                        var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32); var back = new DrawingVisual();
+                        using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+                        bitmap.Render(back); bitmap.Render(root); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+                        using (var f = File.Create(Path.Combine(folder, (small ? "small-" : "compact-") + page.TrimEnd(':') + (step == "" ? "" : "-" + step.Replace("/", "-")) + ".png"))) png.Save(f);
+                    }
+                }
             }
         }
     }
@@ -1995,6 +2222,7 @@ namespace Deskside
             EffectChecks(check, log);
             FramingChecks(check, log);
             GestureTests.Run(check, log);
+            BackgroundTests.Run(check, log);
             check("mice and keyboards", delegate
             {
                 foreach (var d in InputDevices.List()) log.AppendLine("INPUT   " + d.Name + " | " + d.Connection + " | " + (d.Answered ? "answered" : "no answer") + " | battery " + (d.BatteryText ?? "-"));

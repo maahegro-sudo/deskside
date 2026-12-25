@@ -1,7 +1,7 @@
 // Installs Deskside for the current Windows user, and removes it again. No admin rights, no downloads.
 //   Deskside-Setup-<version>.exe [/quiet] [/desktop]          install or update
 //     /update skips if this version or a newer one is there already; /reopen [/minimized or /background] opens Deskside afterwards
-//   Uninstall.exe /uninstall [/quiet] [/settings]  remove (/settings also deletes saved filters and looks)
+//   Uninstall.exe /uninstall [/quiet] [/settings]  remove (/settings also deletes saved filters, looks and backgrounds)
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -78,7 +78,9 @@ namespace Deskside
             CloseApp();
             CameraSetup.TurnOff();
             foreach (string link in new[] { StartLink, DesktopLink }) if (File.Exists(link)) File.Delete(link);
-            foreach (string name in payload.Concat(new[] { "Uninstall.exe" }).Concat(settings ? new[] { "deskside-settings.json", "deskside-settings.json.unreadable" } : new string[0]))
+            // The user's own backgrounds are copies that Deskside made.
+            string own = Path.Combine(Folder, "backgrounds"); var copies = settings && Directory.Exists(own) ? Directory.GetFiles(own).Select(f => Path.Combine("backgrounds", Path.GetFileName(f))) : new string[0];
+            foreach (string name in payload.Concat(new[] { "Uninstall.exe" }).Concat(settings ? new[] { "deskside-settings.json", "deskside-settings.json.unreadable" } : new string[0]).Concat(copies))
             {
                 string f = Path.Combine(Folder, name);
                 for (int i = 0; File.Exists(f); i++)
@@ -89,7 +91,7 @@ namespace Deskside
                     catch (IOException) { if (i == 20) throw; System.Threading.Thread.Sleep(250); }
                 }
             }
-            foreach (string d in new[] { Folder, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".deskside") })
+            foreach (string d in new[] { own, Folder, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".deskside") })
                 if (Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any()) Directory.Delete(d);
             Registry.CurrentUser.DeleteSubKeyTree(Entry, false);
         }
@@ -164,7 +166,7 @@ namespace Deskside
         void AskInstall()
         {
             bool update = File.Exists(Installer.App);
-            string text = (update ? "This updates Deskside to version " + Installer.Version + ". Your saved filters and looks stay as they are."
+            string text = (update ? "This updates Deskside to version " + Installer.Version + Look.Stage + ". Your saved filters and looks stay as they are."
                 : "Webcam controls, filters and effects, plus sound settings, in one place. It installs for your account only, so Windows won't ask for an admin password.")
                 + (Installer.Boxed ? "\n\nThis was opened from inside another app, so Windows may hide the installed program. Close this, open the file from File Explorer and run it there." : "");
             var desktop = new CheckBox { Content = "Add a desktop shortcut", IsChecked = false };
@@ -180,9 +182,9 @@ namespace Deskside
 
         void AskRemove()
         {
-            var settings = new CheckBox { Content = "Also delete my saved filters and looks", IsChecked = false };
+            var settings = new CheckBox { Content = "Also delete my saved filters, looks and backgrounds", IsChecked = false };
             Fill("Remove Deskside?", "This removes the app, its shortcuts and Deskside Camera from other apps.", settings,
-                Make("Remove", true, delegate { Installer.Remove(settings.IsChecked == true); Fill("Deskside is removed", settings.IsChecked == true ? "Your saved filters and looks were deleted too." : "Your saved filters and looks were kept in case you install it again.", null, Make("Close", true, Close)); }),
+                Make("Remove", true, delegate { Installer.Remove(settings.IsChecked == true); Fill("Deskside is removed", settings.IsChecked == true ? "Your saved filters, looks and backgrounds were deleted too." : "Your saved filters, looks and backgrounds were kept in case you install it again.", null, Make("Close", true, Close)); }),
                 Make("Cancel", false, Close));
         }
     }

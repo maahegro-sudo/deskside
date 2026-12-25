@@ -37,7 +37,7 @@ jobs:
           $p = Start-Process .\Deskside.exe -ArgumentList '--screens', "$env:RUNNER_TEMP\screens" -PassThru; $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Deskside got stuck.' }
           if ($p.ExitCode -ne 0) { throw "Deskside stopped with code $($p.ExitCode)." }
-          foreach ($page in 'wide-*-settings', 'compact-list', 'compact-settings') { if (-not (Test-Path "$env:RUNNER_TEMP\screens\$page.png")) { Get-ChildItem "$env:RUNNER_TEMP\screens" | Select-Object Name; throw "$page wasn't drawn." } }
+          foreach ($page in 'wide-*-settings', 'compact-list', 'compact-settings-*') { if (-not (Test-Path "$env:RUNNER_TEMP\screens\$page.png")) { Get-ChildItem "$env:RUNNER_TEMP\screens" | Select-Object Name; throw "$page wasn't drawn." } }
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

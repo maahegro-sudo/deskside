@@ -366,6 +366,8 @@ namespace Deskside
         readonly HeadGlide head = new HeadGlide(); readonly HandGlide glide = new HandGlide(); volatile HandFinder hands;
         public volatile Dictionary<Gesture, string> Gestures;   // what each hand gesture plays; null while they're off
         public HandFinder Hands { get { return hands; } }
+        readonly Behind behind = new Behind(); public Behind Behind { get { return behind; } }
+        public volatile string Background;   // what shows behind the person; null for the room itself
 
         public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
 
@@ -396,6 +398,7 @@ namespace Deskside
             else if (hands != null) { hands.Dispose(); hands = null; Effects.Hands = new HandSpot[0]; }
             if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
             tuner.Light(frame, Width, Height, tune, now - lastPicture); lastPicture = now;
+            behind.Apply(frame, Width, Height, Background, now);
             engine.Apply(frame, Width, Height, Filter);
             Effects.Apply(frame, Width, Height, now);
             var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height, Entry);
@@ -425,6 +428,7 @@ namespace Deskside
             if (graph != null) ((IMediaControl)graph).Stop();
             if (finder != null) { finder.Dispose(); finder = null; }
             if (hands != null) { hands.Dispose(); hands = null; }
+            behind.Dispose();
             if (grabber != null) ((ISampleGrabber)grabber).SetCallback(null, 1);
             foreach (var o in new[] { source, builder, grabber, sink, graph }) if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o);
             source = builder = grabber = sink = graph = null;

@@ -1,15 +1,18 @@
 # Builds Deskside.exe, DesksideCamera.dll and the installer with the C# compiler that ships with Windows. Nothing is downloaded.
+# -Beta makes a trial copy that says so in its name, for trying out before anything is published.
+param([switch]$Beta)
 $ErrorActionPreference = 'Stop'
 $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $src = "$PSScriptRoot\src"
 $version = [regex]::Match([IO.File]::ReadAllText("$src\Look.cs"), 'AssemblyVersion\("(\d+\.\d+\.\d+)').Groups[1].Value
 if (-not $version) { throw 'No version found in Look.cs.' }
-$setup = "$PSScriptRoot\dist\Deskside-Setup-$version.exe"
+$setup = "$PSScriptRoot\dist\Deskside-Setup-$version$(if ($Beta) { '-beta' }).exe"
+$stage = if ($Beta) { '/define:BETA' }
 $refs = "$net\WPF\PresentationFramework.dll", "$net\WPF\PresentationCore.dll", "$net\WPF\WindowsBase.dll", "$net\System.Xaml.dll", "$net\System.Web.Extensions.dll",
         "$net\WPF\UIAutomationTypes.dll", "$net\WPF\UIAutomationProvider.dll" | ForEach-Object { "/reference:$_" }
 
 function Invoke-Compiler($what, $options) {
-    & "$net\csc.exe" /nologo /optimize+ $options
+    & "$net\csc.exe" /nologo /optimize+ $stage $options
     if ($LASTEXITCODE -ne 0) { throw "The $what build failed." }
 }
 
@@ -41,7 +44,7 @@ Move-Item -Force "$PSScriptRoot\DesksideCamera2.dll" "$PSScriptRoot\DesksideCame
 $windows = ('AI', 'Media', 'Graphics', 'Foundation', 'Storage' | ForEach-Object { "/reference:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }) + "/reference:$net\System.Runtime.dll" + "/reference:$net\System.Runtime.InteropServices.WindowsRuntime.dll"
 # GitHub writes what changed here, so the app can show it without a connection.
 $notes = if (Test-Path "$src\Notes.md") { "/resource:$src\Notes.md,Notes.md" }
-Invoke-Compiler 'app' (@('/target:winexe', '/platform:x64', '/unsafe', "/win32icon:$icon", "/out:$PSScriptRoot\Deskside.exe", "/resource:$src\Theme.xaml,Theme.xaml", "/resource:$src\face\yunet.onnx,yunet.onnx", "/resource:$src\hand\palm.onnx,palm.onnx", "/resource:$src\hand\hand.onnx,hand.onnx") + $refs + $windows + $notes + "$src\*.cs")
+Invoke-Compiler 'app' (@('/target:winexe', '/platform:x64', '/unsafe', "/win32icon:$icon", "/out:$PSScriptRoot\Deskside.exe", "/resource:$src\Theme.xaml,Theme.xaml", "/resource:$src\face\yunet.onnx,yunet.onnx", "/resource:$src\face\yunet-near.onnx,yunet-near.onnx", "/resource:$src\person\person.onnx,person.onnx", "/resource:$src\hand\palm.onnx,palm.onnx", "/resource:$src\hand\hand.onnx,hand.onnx") + $refs + $windows + $notes + "$src\*.cs")
 New-Item -ItemType Directory -Force "$PSScriptRoot\dist" | Out-Null
 Invoke-Compiler 'installer' (@('/target:winexe', '/platform:x64', "/win32icon:$icon", "/out:$setup", "/resource:$src\Theme.xaml,Theme.xaml",
     "/resource:$PSScriptRoot\Deskside.exe,Deskside.exe", "/resource:$PSScriptRoot\DesksideCamera.dll,DesksideCamera.dll") + $refs + "$src\setup\*.cs" + "$src\Look.cs" + "$src\CameraSetup.cs" + "$src\FramePipe.cs" + "$src\Running.cs")
