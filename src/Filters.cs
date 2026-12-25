@@ -34,6 +34,14 @@ namespace Deskside
             Make("Night signal", "wash", 85, "hue", 165, "contrast", 30, "vignette", 45), Make("Screenprint", "poster", 75, "colour", 55, "contrast", 25), Make("Arcade", "pixel", 40, "poster", 35, "colour", 40),
         };
 
+        public static readonly KeyValuePair<string, Filter>[] Christmas = {
+            Make("Christmas morning", "warmth", 28, "light", 12, "glow", 45, "colour", 18), Make("Candlelight", "warmth", 75, "light", -14, "contrast", 14, "glow", 40, "vignette", 60),
+            Make("Mulled wine", "wash", 38, "hue", 350, "warmth", 25, "contrast", 16, "vignette", 40), Make("Evergreen", "tint", -45, "contrast", 18, "colour", 22, "warmth", -8, "vignette", 30),
+            Make("Gingerbread", "wash", 45, "hue", 28, "warmth", 20, "contrast", 12, "glow", 20), Make("Frosty", "warmth", -60, "light", 16, "colour", -30, "glow", 45, "contrast", 8),
+            Make("Silver bells", "colour", -88, "light", 10, "contrast", 26, "warmth", -14, "glow", 38), Make("Christmas card", "fade", 30, "warmth", 22, "colour", 28, "grain", 12, "vignette", 35),
+        };
+        public static IEnumerable<KeyValuePair<string, Filter>> Ready { get { return BuiltIn.Concat(Christmas); } }
+
         static KeyValuePair<string, Filter> Make(string name, params object[] pairs)
         {
             var f = new Filter();

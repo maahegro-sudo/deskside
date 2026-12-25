@@ -24,6 +24,11 @@ jobs:
           $version = "$($found.Groups[1].Value).$env:GITHUB_RUN_NUMBER"
           [IO.File]::WriteAllText($file, [regex]::Replace($text, 'AssemblyVersion\("[\d.]+"\)', "AssemblyVersion(`"$version.0`")"))
           "VERSION=$version" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      # What's new is the message of the commit that was pushed. The app carries it too.
+      - name: Write down what changed
+        run: |
+          $notes = (git log -1 --format=%B) | Where-Object { $_ -notmatch '^Co-Authored-By:' }
+          [IO.File]::WriteAllText("$PWD\src\Notes.md", ($notes -join "`n").Trim())
       - name: Build
         run: .\build.ps1
       # A version that can't open its own window must never reach anyone.
@@ -37,8 +42,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # What's new is the message of the commit that was pushed.
-          $notes = (git log -1 --format=%B) | Where-Object { $_ -notmatch '^Co-Authored-By:' }
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.md", ($notes -join "`n").Trim())
-          gh release create "v$env:VERSION" "dist\Deskside-Setup-$env:VERSION.exe" --target $env:GITHUB_SHA --title "Deskside $env:VERSION" --notes-file "$env:RUNNER_TEMP\notes.md" --latest
+          gh release create "v$env:VERSION" "dist\Deskside-Setup-$env:VERSION.exe" --target $env:GITHUB_SHA --title "Deskside $env:VERSION" --notes-file src\Notes.md --latest
           if ($LASTEXITCODE -ne 0) { throw 'The release was not published.' }

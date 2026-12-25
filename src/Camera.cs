@@ -276,7 +276,8 @@ namespace Deskside
         public volatile bool Mirror;
         public volatile Framing Framing = new Framing();
         public volatile Framing Shown = new Framing();   // what the last picture used
-        FaceFinder finder; Operator guide;
+        public volatile bool LockZoom;                   // keep the zoom when the face is lost
+        volatile FaceFinder finder; Operator guide; volatile bool following; double hatX, hatY, hatSize, hatAlpha, hatTime;
         public volatile int Count;          // frames so far
         public readonly EffectEngine Effects = new EffectEngine();
         public volatile FramePipe Pipe;     // set while other apps may use Deskside Camera
@@ -326,13 +327,24 @@ namespace Deskside
             catch { Dispose(); throw; }
         }
 
-        // Null while not following a face.
+        public bool Following { get { return following; } }
+        public bool FaceInView { get { var f = finder; var face = f == null ? null : f.Latest; return face != null && clock.Elapsed.TotalSeconds - face.Seen < Operator.LostAfter; } }
+        // Null until the first picture that needs it.
         public FaceFinder Finder { get { return finder; } }
         public void Follow(bool on)
         {
-            if (on == (finder != null)) return;
-            if (on) { guide = new Operator(Shown); finder = new FaceFinder(); }
-            else { var f = finder; finder = null; f.Dispose(); }
+            if (on && !following) guide = new Operator(Shown);
+            following = on;
+        }
+
+        // Where a hat goes in the picture as shown. It glides, so it doesn't shake with every new look at the face.
+        FaceSpot Wear(FaceFinder.Face face, Framing f, double t)
+        {
+            double dt = Math.Min(0.2, t - hatTime); hatTime = t; if (face == null) return null;
+            bool seen = t - face.Seen < 0.9; if (hatAlpha <= 0 && seen) { hatX = face.X; hatY = face.Y; hatSize = face.Size; }
+            double k = 1 - Math.Exp(-dt * 13), slow = 1 - Math.Exp(-dt * 6); hatX += (face.X - hatX) * k; hatY += (face.Y - hatY) * k; hatSize += (face.Size - hatSize) * slow;
+            hatAlpha = Math.Max(0, Math.Min(1, hatAlpha + (seen ? dt * 5 : -dt * 3)));
+            return new FaceSpot { X = (hatX - f.X) * f.Zoom + 0.5, Y = (hatY - f.Y) * f.Zoom + 0.5, Size = hatSize * f.Zoom, Alpha = hatAlpha };
         }
 
         public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
@@ -344,12 +356,18 @@ namespace Deskside
             var ready = FrameReady;
             if (ready == null || length < frame.Length) return 0;
             Arrange(buffer, frame, Width, Height, bottomUp, Mirror);
-            var framing = Framing; var find = finder;
-            if (find != null) { double t = clock.Elapsed.TotalSeconds; find.Offer(frame, Width, Height, t); framing = guide.Next(find.Latest, framing.Zoom, t); }
+            var framing = Framing; bool follow = following, wear = Effects.NeedsFace; double now = clock.Elapsed.TotalSeconds;
+            if (follow || wear)
+            {
+                if (finder == null) finder = new FaceFinder();
+                finder.Offer(frame, Width, Height, now); if (follow) framing = guide.Next(finder.Latest, framing.Zoom, now, LockZoom);
+            }
+            else if (finder != null) { finder.Dispose(); finder = null; }
+            Effects.Face = wear ? Wear(finder.Latest, framing, now) : null;
             Shown = framing;
             if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
             engine.Apply(frame, Width, Height, Filter);
-            Effects.Apply(frame, Width, Height, clock.Elapsed.TotalSeconds);
+            Effects.Apply(frame, Width, Height, now);
             var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height);
             Count++;
             ready(frame);
@@ -369,8 +387,9 @@ namespace Deskside
 
         public void Dispose()
         {
-            FrameReady = null; if (finder != null) Follow(false);
+            FrameReady = null;
             if (graph != null) ((IMediaControl)graph).Stop();
+            if (finder != null) { finder.Dispose(); finder = null; }
             if (grabber != null) ((ISampleGrabber)grabber).SetCallback(null, 1);
             foreach (var o in new[] { source, builder, grabber, sink, graph }) if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o);
             source = builder = grabber = sink = graph = null;

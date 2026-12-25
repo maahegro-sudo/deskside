@@ -24,11 +24,15 @@ namespace Deskside
         // Only a copy put here by the installer can be replaced by it.
         public static bool Possible { get { return File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Uninstall.exe")); } }
 
-        // Downloads the newest version if it's newer than this one, or returns null. Slow, so not for the window's thread.
-        public static Update Fetch()
+        // What changed in this version, if GitHub built it.
+        public static string Notes { get { using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Notes.md")) return s == null ? null : new StreamReader(s).ReadToEnd().Replace("\r", "").Trim(); } }
+
+        // Downloads the newest version if it's newer than this one and not the one already downloaded, or returns null. Slow, so not for the window's thread.
+        public static Update Fetch(Update have = null)
         {
             var release = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(System.Text.Encoding.UTF8.GetString(Get(Latest)));
             Version version; if (!Version.TryParse(((string)release["tag_name"]).TrimStart('v'), out version) || version <= Current) return null;
+            if (have != null && have.Version == version && File.Exists(have.Installer)) return null;
             string name = "Deskside-Setup-" + version + ".exe";
             var asset = ((object[])release["assets"]).Cast<Dictionary<string, object>>().FirstOrDefault(a => name.Equals(a["name"]));
             if (asset == null) throw new InvalidDataException("the new version has no installer yet");
@@ -67,9 +71,9 @@ namespace Deskside
         }
 
         // The installer waits for this program to close, replaces it and, if asked, opens it again.
-        public void Install(bool reopen, bool minimized)
+        public void Install(bool reopen, string how)
         {
-            Process.Start(new ProcessStartInfo(Installer, "/quiet /update" + (reopen ? " /reopen" : "") + (minimized ? " /minimized" : "")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+            Process.Start(new ProcessStartInfo(Installer, "/quiet /update" + (reopen ? " /reopen" : "") + how) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
         }
     }
 }

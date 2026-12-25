@@ -1,6 +1,6 @@
 // Installs Deskside for the current Windows user, and removes it again. No admin rights, no downloads.
 //   Deskside-Setup-<version>.exe [/quiet] [/desktop]          install or update
-//     /update skips if this version or a newer one is there already; /reopen [/minimized] opens Deskside afterwards
+//     /update skips if this version or a newer one is there already; /reopen [/minimized or /background] opens Deskside afterwards
 //   Uninstall.exe /uninstall [/quiet] [/settings]  remove (/settings also deletes saved filters and looks)
 using System;
 using System.Diagnostics;
@@ -101,7 +101,8 @@ namespace Deskside
                 string path;
                 try { path = p.MainModule.FileName; } catch (System.ComponentModel.Win32Exception) { continue; } catch (InvalidOperationException) { continue; }
                 if (!string.Equals(path, App, StringComparison.OrdinalIgnoreCase)) continue;
-                try { p.CloseMainWindow(); } catch (InvalidOperationException) { continue; }   // it closed by itself
+                // Since 1.4.4 closing the window only hides it, so those are asked to quit.
+                try { if (!Running.Ask(Folder, "quit")) p.CloseMainWindow(); } catch (InvalidOperationException) { continue; }   // it closed by itself
                 if (!p.WaitForExit(6000)) throw new IOException("Deskside is still open. Close it, then try again.");
             }
         }
@@ -208,7 +209,7 @@ namespace Deskside
                 try { if (removing) Installer.Remove(has("/settings")); else Installer.Install(has("/desktop"), has("/update")); }
                 catch (Exception e) { File.WriteAllText(Path.Combine(Path.GetTempPath(), "Deskside-setup-error.txt"), e.ToString()); result = 1; }
                 // Even after a failed update, put back what was open.
-                if (!removing && has("/reopen") && File.Exists(Installer.App)) Installer.Open(has("/minimized") ? "--minimized" : "");
+                if (!removing && has("/reopen") && File.Exists(Installer.App)) Installer.Open(has("/background") ? "--background" : has("/minimized") ? "--minimized" : "");
                 return result;
             }
             var app = new Application(); Look.Load(app);

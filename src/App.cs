@@ -20,6 +20,7 @@ using System.Windows.Threading;
 using Input = System.Windows.Input;
 
 [assembly: AssemblyTitle("Deskside")]
+[assembly: AssemblyProduct("Deskside")]
 
 namespace Deskside
 {
@@ -36,6 +37,9 @@ namespace Deskside
         public bool Mirror, FollowFace, Compact;
         public bool Remember = true;   // open with the camera settings last used
         public Dictionary<string, Dictionary<string, object>> Controls = new Dictionary<string, Dictionary<string, object>>();   // the webcam's own settings, per camera
+        public bool LockZoom = true;   // keep the zoom while following, even when the face is lost
+        public bool KeepRunning = true, ToldHidden;   // closing the window leaves it running by the clock
+        public string Seen;            // the version whose changes were last shown
         public string Last;            // the page that was open
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
@@ -48,7 +52,7 @@ namespace Deskside
         public static Settings Load(out string problem)
         {
             problem = null;
-            if (!File.Exists(FilePath)) return new Settings();
+            if (!File.Exists(FilePath)) return new Settings { Seen = Update.Current.ToString() };   // nothing is new to someone who just started
             try
             {
                 var s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
@@ -66,7 +70,7 @@ namespace Deskside
         }
 
         // Back to the defaults for the camera. Saved filters, saved looks, shortcuts and the window stay.
-        void Forget() { Using.Clear(); Framings.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; }
+        void Forget() { Using.Clear(); Framings.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; LockZoom = true; }
 
         // Written beside the old file first, so being cut off halfway can't lose what was saved.
         public void Save()
@@ -177,11 +181,15 @@ namespace Deskside
             grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(main, 1); grid.Children.Add(sideBorder); grid.Children.Add(main);
             var all = new DockPanel(); DockPanel.SetDock(noticeBar, Dock.Top); all.Children.Add(noticeBar); all.Children.Add(grid);
-            Content = all;
+            layers.Children.Add(all); body = all; Content = layers;
             if (settings.FullSize != null && settings.FullSize.Length == 2) fullSize = new Size(settings.FullSize[0], settings.FullSize[1]);
             if (settings.CompactSize != null && settings.CompactSize.Length == 2) compactSize = new Size(settings.CompactSize[0], settings.CompactSize[1]);
             SetCompact(settings.Compact); browsing = true; Arrange();
             SizeChanged += delegate { Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded); };   // after the page has its new width
+            Closing += delegate(object o, System.ComponentModel.CancelEventArgs e)
+            {
+                if (tray != null && settings.KeepRunning && !quitting && !leaving) { e.Cancel = true; Tuck(); }
+            };
             Closing += delegate { NoteSize(); Keep(); settings.Last = selected; if (KeepSizes) Try(settings.Save); };
 
             nav.SelectionChanged += delegate
@@ -198,17 +206,25 @@ namespace Deskside
                 ((HwndSource)PresentationSource.FromVisual(this)).AddHook(OnMessage);
                 if (settings.MuteShortcut && !SetShortcut(true)) Say("Ctrl+Alt+M is already used by another app, so the mute shortcut is off.");
             };
-            StateChanged += delegate { fast.IsEnabled = WindowState != WindowState.Minimized; };
+            StateChanged += delegate { fast.IsEnabled = IsVisible && WindowState != WindowState.Minimized; };
+            IsVisibleChanged += delegate { fast.IsEnabled = IsVisible && WindowState != WindowState.Minimized; };
             Closed += delegate { if (saveSoon.IsEnabled) Try(settings.Save); Leave(); DropAside(); if (pipe != null) pipe.Dispose(); SetShortcut(false); };
             if (problem != null) Say(problem);
             Try(delegate { CameraSetup.Refresh(); if (CameraSetup.IsOn) pipe = FramePipe.Create(); });
             // Wait for Loaded: background results only return to this thread once the app is running.
-            Loaded += delegate { Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) TellUpdated(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
+            Loaded += delegate { if (KeepSizes) StayAround(); Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) TellUpdated(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
             updates.Tick += delegate { if (KeepSizes && settings.AutoUpdate) CheckForUpdate(false, null); };
             updates.Start();
+            // Waits until the camera has been off for a moment, so turning it straight back on isn't interrupted.
+            waiting.Tick += delegate
+            {
+                if (ready == null || !settings.AutoUpdate || Tried) { waiting.Stop(); return; }
+                offFor = live == null ? offFor + 1 : 0; if (offFor > 1) { waiting.Stop(); InstallNow(2500); }
+            };
             if (Application.Current != null) Application.Current.SessionEnding += delegate { leaving = true; };
             // An update that was waiting goes in as the window closes.
-            Closed += delegate { if (ready != null && settings.AutoUpdate && !leaving && settings.UpdateTried != ready.Version.ToString()) StartUpdate(false); };
+            Closed += delegate { if (ready != null && settings.AutoUpdate && !leaving && !Tried) StartUpdate(false); };
+            Closed += delegate { if (tray != null) tray.Dispose(); foreach (var s in signals) s.Dispose(); };
         }
 
         // ---- small helpers
@@ -219,6 +235,30 @@ namespace Deskside
             undo.Content = button; undo.Visibility = undoWith != null ? Visibility.Visible : Visibility.Collapsed;
             noticeBar.SetResourceReference(Border.BorderBrushProperty, undoWith != null ? "Accent" : "Alert");
         }
+
+        // ---- running in the background
+
+        Tray tray; bool quitting; readonly List<IDisposable> signals = new List<IDisposable>(); readonly Grid layers = new Grid(); DockPanel body;
+        internal bool StartHidden;
+
+        void StayAround()
+        {
+            tray = new Tray(Untuck, Quit); string here = AppDomain.CurrentDomain.BaseDirectory;
+            signals.Add(Running.Listen(here, "show", delegate { Dispatcher.BeginInvoke((Action)Untuck); }));
+            signals.Add(Running.Listen(here, "quit", delegate { Dispatcher.BeginInvoke((Action)Quit); }));
+            if (StartHidden) { Hide(); ShowInTaskbar = true; WindowState = WindowState.Normal; }
+        }
+
+        // Out of sight, but everything keeps going, the camera included.
+        void Tuck()
+        {
+            Hide(); if (settings.ToldHidden) return;
+            settings.ToldHidden = true;
+            tray.Notify("Deskside is still running", (live != null ? "Your camera stays on for other apps. " : "") + "Click its icon by the clock to open it, or right-click it to quit.");
+        }
+
+        void Untuck() { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+        void Quit() { quitting = true; Close(); }
 
         // ---- remembering the webcam's own settings
 
@@ -261,7 +301,12 @@ namespace Deskside
                 if (news == null) { into.Children.Add(Text(problem, "Quiet")); return; }
             }
             if (news.Count == 0) into.Children.Add(Text("Nothing to show yet.", "Quiet"));
-            foreach (var release in news)
+            WriteNews(into, news);
+        }
+
+        static void WriteNews(StackPanel into, IEnumerable<KeyValuePair<Version, string>> list)
+        {
+            foreach (var release in list)
             {
                 var h = Text("Version " + release.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 10, 0, 4); into.Children.Add(h);
                 foreach (string each in release.Value.Split('\n').Where(l => l.Trim() != ""))
@@ -275,6 +320,33 @@ namespace Deskside
             }
         }
 
+        // Opens over the window after an update, with everything that changed since the version used before.
+        Border popup;
+        async void PopNews(Version since)
+        {
+            var list = new List<KeyValuePair<Version, string>>();
+            try { if (news == null) news = await Task.Run(() => Update.History()); list = news.Where(n => since == null ? n.Key == Update.Current : n.Key > since).ToList(); } catch (Exception) { }   // offline
+            list.RemoveAll(n => n.Value.Length == 0);
+            if (!list.Any(n => n.Key == Update.Current) && Update.Notes != null) list.Insert(0, new KeyValuePair<Version, string>(Update.Current, Update.Notes));
+            if (list.Count == 0 || popup != null || leaving) return;
+            var notes = new StackPanel(); WriteNews(notes, list);
+            var done = Button("Got it", true, delegate { ClosePopup(); }); done.HorizontalAlignment = HorizontalAlignment.Right; done.Margin = new Thickness(0, 18, 0, 0); done.IsDefault = done.IsCancel = true;
+            var title = Text("What's new in Deskside " + Update.Current, "Title"); title.FontSize = 22; var sub = Text(since == null ? "Deskside has been updated." : "Deskside has been updated from " + since + ".", "Quiet"); sub.Margin = new Thickness(0, 2, 0, 8);
+            var card = new DockPanel(); foreach (var top in new[] { title, sub }) { DockPanel.SetDock(top, Dock.Top); card.Children.Add(top); } DockPanel.SetDock(done, Dock.Bottom); card.Children.Add(done);
+            card.Children.Add(new ScrollViewer { Content = notes, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true });
+            var box = new Border { Child = card, MaxWidth = 560, Margin = new Thickness(20), Padding = new Thickness(26, 22, 26, 22), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            box.SetResourceReference(Border.BackgroundProperty, "Panel"); box.SetResourceReference(Border.BorderBrushProperty, "Accent"); AutomationProperties.SetName(done, "Got it, close what's new");
+            popup = new Border { Background = new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), Child = box };
+            Input.KeyboardNavigation.SetTabNavigation(popup, Input.KeyboardNavigationMode.Cycle); Input.KeyboardNavigation.SetTabNavigation(body, Input.KeyboardNavigationMode.None);
+            layers.Children.Add(popup); done.Loaded += delegate { done.Focus(); };
+        }
+
+        void ClosePopup()
+        {
+            layers.Children.Remove(popup); popup = null; Input.KeyboardNavigation.SetTabNavigation(body, Input.KeyboardNavigationMode.Continue);
+            settings.Seen = Update.Current.ToString(); Try(settings.Save);
+        }
+
         void ShowNews()
         {
             newsOpen = true; if (selected == "settings") Show("settings"); else Select("settings");
@@ -282,10 +354,11 @@ namespace Deskside
             Dispatcher.BeginInvoke((Action)delegate { if (newsCard != null) newsCard.BringIntoView(new Rect(0, 0, 1, Math.Max(1, scroller.ViewportHeight - 40))); }, DispatcherPriority.Loaded);
         }
 
-        readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
-        Update ready; bool checking, leaving;
+        readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) }, waiting = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        Update ready; bool checking, leaving, installing; int offFor;
+        bool Tried { get { return settings.UpdateTried == ready.Version.ToString(); } }   // it didn't take last time, so don't go round in circles
 
-        // Installs at once if the app was only just opened or is minimized. Otherwise it asks, and never while the camera is on.
+        // Closes, installs and reopens by itself, but waits while the camera is on so it never cuts off a call.
         async void CheckForUpdate(bool opening, Action<string> tell)
         {
             if (checking || leaving) return;
@@ -294,7 +367,7 @@ namespace Deskside
             string result = null; bool isNew = false;
             try
             {
-                var found = await Task.Run(() => Update.Fetch());
+                var found = await Task.Run(() => Update.Fetch(ready));
                 if (found != null) { isNew = ready == null || ready.Version != found.Version; ready = found; }
                 result = ready == null ? "You have the newest version." : "Version " + ready.Version + " is ready to install.";
             }
@@ -306,24 +379,36 @@ namespace Deskside
             }
             checking = false; if (tell != null) tell(result);
             if (ready == null || leaving) return;
-            bool tried = settings.UpdateTried == ready.Version.ToString();   // it didn't take last time, so don't go round in circles
-            if (settings.AutoUpdate && !tried && live == null && (opening || WindowState == WindowState.Minimized)) { StartUpdate(true); return; }
-            if (isNew || tell != null) Say(tried ? "Deskside " + ready.Version + " didn't install by itself." : "Deskside " + ready.Version + " is ready." + (settings.AutoUpdate ? " It installs when you close Deskside, or right now." : ""), delegate { StartUpdate(true); }, "Update now");
+            bool tried = Tried, own = settings.AutoUpdate && !tried;
+            if (own && live == null) { InstallNow(opening ? 1500 : 4000); return; }
+            if (own) { offFor = 0; waiting.Start(); }
+            if (isNew && !tried && tray != null) tray.Notify("Deskside " + ready.Version + " is ready", own ? "It installs by itself when you turn your camera off. Click to install it now." : "Click to install it.", delegate { StartUpdate(true); });
+            if (isNew || tell != null) Say(tried ? "Deskside " + ready.Version + " didn't install by itself." : "Deskside " + ready.Version + " is ready." + (settings.AutoUpdate ? " It installs when you turn your camera off, or right now." : ""), delegate { StartUpdate(true); }, "Update now");
         }
 
-        // The first time a version opens after Deskside installed it.
+        // The first time a version opens after Deskside installed it, or someone did.
         void TellUpdated()
         {
+            Version before; if (settings.Seen != Update.Current.ToString()) PopNews(Version.TryParse(settings.Seen, out before) ? before : null);
             if (settings.UpdateTried != Update.Current.ToString()) return;
             settings.UpdateTried = null; Try(settings.Save);
-            Say("Deskside updated itself to " + Update.Current + ".", ShowNews, "What's new");
+            if (StartHidden) tray.Notify("Deskside was updated to " + Update.Current, "Click to see what's new.");
+        }
+
+        // The notification gets a moment to be read. The camera may have been turned on meanwhile.
+        async void InstallNow(int pause)
+        {
+            if (installing) return; installing = true;
+            if (tray != null) tray.Notify("Updating to Deskside " + ready.Version, "Deskside closes, installs the update and opens again by itself.");
+            await Task.Delay(pause); installing = false;
+            if (live == null) StartUpdate(true); else { offFor = 0; waiting.Start(); }
         }
 
         void StartUpdate(bool reopen)
         {
             if (leaving) return;
             settings.UpdateTried = ready.Version.ToString(); Try(settings.Save);
-            try { ready.Install(reopen, WindowState == WindowState.Minimized); }
+            try { ready.Install(reopen, !IsVisible ? " /background" : WindowState == WindowState.Minimized ? " /minimized" : ""); }
             catch (System.ComponentModel.Win32Exception e) { Say("The update couldn't start: " + e.Message); return; }
             leaving = true; if (reopen) Close();
         }
@@ -724,15 +809,15 @@ namespace Deskside
             if (!modes.Any(m => m.Same(quality))) quality = usual;
             CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null;
             var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); view.Children.Add(status);
-            Action<bool> track = null;
+            Action<bool> track = null; bool faceTold = false;
             int counted = 0, slowFor = 0; var meter = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; var since = new System.Diagnostics.Stopwatch();
             meter.Tick += delegate
             {
                 int now = preview.Count, fps = (int)Math.Round((now - counted) / since.Elapsed.TotalSeconds); counted = now; since.Restart();
                 slowFor = quality != null && fps < quality.Fps * 0.8 ? slowFor + 1 : 0;
-                if (preview.Finder != null && preview.Finder.Problem != null) { Say(preview.Finder.Problem); track(false); }
+                if (!faceTold && preview.Finder != null && preview.Finder.Problem != null) { faceTold = true; Say(preview.Finder.Problem); track(false); }
                 status.Text = preview.Width + " \u00D7 " + preview.Height + ", " + fps + " frames a second"
-                    + (preview.Finder != null && (preview.Finder.Latest == null || preview.Shown.Zoom < 1.05) ? ". Looking for a face" : "")
+                    + (preview.Following && !preview.FaceInView ? ". Looking for a face" : "")
                     + (slowFor > 4 ? ". That's fewer than you picked. Webcams often slow down in dim light, so try more light, or turn off Auto next to Exposure." : "");
             };
 
@@ -798,7 +883,7 @@ namespace Deskside
                 // Following needs room to move, and stopping leaves the picture where it is.
                 if (on && framing.Zoom < 1.2) move(framing.ZoomTo(1.7));
                 if (preview == null) return;
-                if (!on && preview.Finder != null) move(preview.Shown);
+                if (!on && preview.Following) move(preview.Shown);
                 preview.Follow(on);
             };
             follow.Click += delegate { track(follow.IsChecked == true); };
@@ -819,7 +904,7 @@ namespace Deskside
                 DropAside();   // one camera at a time
                 try
                 {
-                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing };
+                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing, LockZoom = settings.LockZoom };
                     preview = p; p.Effects.On = settings.Effects.ToArray();
                     var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
@@ -862,13 +947,16 @@ namespace Deskside
 
             view.Children.Add(follow);
             view.Children.Add(Text("Moves the zoomed-in picture to keep you in the middle, anywhere the webcam can see. Zoom sets how close it stays. Dragging the picture turns this off. Faces are found on this PC and nothing is saved.", "Quiet"));
+            var hold = new CheckBox { Content = "Lock the zoom", IsChecked = settings.LockZoom, Margin = new Thickness(0, 6, 0, 6) };
+            RoutedEventHandler holdSet = delegate { settings.LockZoom = hold.IsChecked == true; if (preview != null) preview.LockZoom = settings.LockZoom; Try(settings.Save); }; hold.Checked += holdSet; hold.Unchecked += holdSet;
+            view.Children.Add(hold); view.Children.Add(Text("Keeps the same zoom while following you, even when you move far from the camera or out of view. When off, the picture zooms out to look for you.", "Quiet"));
 
-            var share = new CheckBox { Content = "Use in Discord and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 6) };
+            var share = new CheckBox { Content = "Use in Discord, OBS and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 6) };
             var how = Text("", "Quiet");
             Action explain = delegate
             {
                 how.Text = share.IsChecked == true
-                    ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. If it isn't listed, restart Discord. Keep Deskside open with the preview on during the call."
+                    ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. In OBS, add a Video Capture Device and pick Deskside Camera. If it isn't listed, restart that app. Keep the preview on while you use it. You can close the window."
                     : "Adds a camera called Deskside Camera that shows this picture with its filters and effects.";
             };
             share.Click += delegate
@@ -923,30 +1011,36 @@ namespace Deskside
             {
                 string burst = EffectEngine.Bursts[i];
                 var b = Button(burst, false, delegate { if (preview != null) preview.Effects.Burst(burst); });
-                b.ToolTip = "Ctrl+Alt+" + (i + 1) + " when shortcuts are on"; bursts.Add(b); once.Children.Add(b);
+                if (i < Keys) b.ToolTip = "Ctrl+Alt+" + (i + 1) + " when shortcuts are on"; bursts.Add(b); once.Children.Add(b);
             }
-            var keys = new CheckBox { Content = "Use Ctrl+Alt+1 to 4 from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 2, 0, 14) };
+            var keys = new CheckBox { Content = "Use Ctrl+Alt+1 to 9 from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 2, 0, 14) };
             keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); };
             fx.Children.Add(keys);
             var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(stay);
-            var lasting = new WrapPanel(); fx.Children.Add(lasting);
-            foreach (string each in EffectEngine.Lasting)
+            fx.Children.Add(Text("Use as many as you like together. Santa hat, Reindeer and Crown follow your face.", "Quiet"));
+            var lasting = new List<CheckBox>();
+            foreach (var set in EffectEngine.Groups)
             {
+              var h = Text(set.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 2); fx.Children.Add(h); var some = new WrapPanel(); fx.Children.Add(some);
+              foreach (string each in set.Value)
+              {
                 string name = each;
                 var c = new CheckBox { Content = name, IsChecked = settings.Effects.Contains(name), Width = 160, Margin = new Thickness(0, 4, 0, 4) };
-                c.Click += delegate
+                RoutedEventHandler flick = delegate
                 {
                     settings.Effects.Remove(name); if (c.IsChecked == true) settings.Effects.Add(name);
                     if (preview != null) preview.Effects.On = settings.Effects.ToArray();
-                    Try(settings.Save);
+                    saveSoon.Stop(); saveSoon.Start();
                 };
-                lasting.Children.Add(c);
+                c.Checked += flick; c.Unchecked += flick; lasting.Add(c); some.Children.Add(c);
+              }
             }
+            var none = Button("Turn off all effects", false, delegate { foreach (var c in lasting) c.IsChecked = false; }); none.HorizontalAlignment = HorizontalAlignment.Left; none.Margin = new Thickness(0, 12, 0, 0); fx.Children.Add(none);
             ready(false);
 
             section = "Filters";
             var card = Card("Filters", "Filters show here, in the pop-out window and in Deskside Camera. An app that uses the webcam directly still gets the plain picture.");
-            var chips = new WrapPanel { Tag = "full" }; card.Children.Add(chips);
+            var chips = new StackPanel { Tag = "full" }; card.Children.Add(chips);
             var rows = new StackPanel { Tag = "compact" }; card.Children.Add(rows);   // the same filters as a list
             var sliders = new List<Action>(); Action fill = null;
             Action<Filter> use = delegate(Filter f)
@@ -957,8 +1051,13 @@ namespace Deskside
             fill = delegate
             {
                 chips.Children.Clear(); rows.Children.Clear();
-                foreach (var each in Filter.BuiltIn.Concat(settings.Filters.OrderBy(p => p.Key)))
+                foreach (var set in new[] { new { Name = "Everyday", All = Filter.BuiltIn.AsEnumerable() }, new { Name = "Christmas", All = Filter.Christmas.AsEnumerable() }, new { Name = "My filters", All = settings.Filters.OrderBy(p => p.Key).AsEnumerable() } })
                 {
+                  if (!set.All.Any()) continue;
+                  foreach (var to in new Panel[] { chips, rows }) { var h = Text(set.Name, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, to.Children.Count == 0 ? 0 : 8, 0, 6); to.Children.Add(h); }
+                  var some = new WrapPanel(); chips.Children.Add(some);
+                  foreach (var each in set.All)
+                  {
                     var f = each.Value; string name = each.Key; bool mine = settings.Filters.ContainsKey(name) && settings.Filters[name] == f, on = f.Same(filter);
                     Action choose = delegate { use(f.Copy()); foreach (var s in sliders) s(); fill(); };
                     var line = new DockPanel(); rows.Children.Add(line);
@@ -971,12 +1070,13 @@ namespace Deskside
                     AutomationProperties.SetName(choice, name + (on ? ", selected" : "")); line.Children.Add(choice);
                     var chip = Button(name, on, choose);
                     AutomationProperties.SetName(chip, name + (on ? ", selected" : ""));
-                    chips.Children.Add(chip);
+                    some.Children.Add(chip);
                     if (!mine) continue;
                     chip.Margin = new Thickness(0, 0, 2, 8);
                     var remove = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
                     remove.Padding = new Thickness(9, 7, 9, 7); remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
-                    chips.Children.Add(remove);
+                    some.Children.Add(remove);
+                  }
                 }
             };
             fill();
@@ -1008,7 +1108,7 @@ namespace Deskside
             {
                 string name = box.Text.Trim();
                 if (name == "") { Say("Give the filter a name first."); box.Focus(); return; }
-                if (Filter.BuiltIn.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase))) { Say(name + " is a built-in filter. Pick another name."); box.Focus(); return; }
+                if (Filter.Ready.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase))) { Say(name + " is a built-in filter. Pick another name."); box.Focus(); return; }
                 settings.Filters[name] = filter.Copy(); Try(settings.Save); box.Clear(); fill();
             }));
             card.Children.Add(row);
@@ -1017,7 +1117,7 @@ namespace Deskside
             {
                 use(f.Copy()); foreach (var s in sliders) s(); fill();
                 settings.Mirror = flipped; mirror.IsChecked = flipped; if (preview != null) preview.Mirror = flipped;
-                settings.Effects = on.ToList(); foreach (CheckBox c in lasting.Children) c.IsChecked = on.Contains((string)c.Content);
+                settings.Effects = on.ToList(); foreach (var c in lasting) c.IsChecked = on.Contains((string)c.Content);
                 if (preview != null) preview.Effects.On = on.ToArray();
                 track(false); move(place); if (following) track(true);
                 if (size != null) pick(size);
@@ -1025,9 +1125,9 @@ namespace Deskside
             };
             resets.Add(delegate
             {
-                var f = filter; var place = framing; bool flipped = settings.Mirror, following = settings.FollowFace; var size = quality; var on = settings.Effects.ToList();
-                put(new Filter(), new Framing(), false, false, usual, new List<string>());
-                return delegate { put(f, place, flipped, following, size, on); };
+                var f = filter; var place = framing; bool flipped = settings.Mirror, following = settings.FollowFace; var size = quality; var on = settings.Effects.ToList(); bool held = settings.LockZoom;
+                put(new Filter(), new Framing(), false, false, usual, new List<string>()); hold.IsChecked = true;
+                return delegate { hold.IsChecked = held; put(f, place, flipped, following, size, on); };
             });
             return stop;
         }
@@ -1147,8 +1247,12 @@ namespace Deskside
                 navStatus["settings"].Text = want ? "Mute shortcut on" : "Mute shortcut off";
             };
             card.Children.Add(on);
+            var closing = Card("Closing the window", "When on, the X hides the window and Deskside keeps running by the clock on the taskbar, with the camera too if it's on. Click its icon there to open it, or right-click it to quit.");
+            var stayOn = new CheckBox { Content = "Keep running when I close the window", IsChecked = settings.KeepRunning, Margin = new Thickness(0, 0, 0, 12) };
+            RoutedEventHandler staySet = delegate { settings.KeepRunning = stayOn.IsChecked == true; Try(settings.Save); }; stayOn.Checked += staySet; stayOn.Unchecked += staySet;
+            var quit = Button("Quit Deskside", false, Quit); quit.HorizontalAlignment = HorizontalAlignment.Left; closing.Children.Add(stayOn); closing.Children.Add(quit);
             Card("Running alongside Logi Tune", "Both apps control the same devices. If a camera setting jumps back, Logi Tune may be putting its own value back, so close it while you use Deskside.");
-            var news = Card("Updates", "New versions come from Deskside's page on GitHub. They install when you open or close Deskside, and never while your camera is on.");
+            var news = Card("Updates", "New versions come from Deskside's page on GitHub. Deskside checks every 5 minutes, tells you when there's an update, then closes, installs it and opens again. It never does that while your camera is on.");
             var state = Text("", "Quiet"); state.Margin = new Thickness(0, 6, 0, 0); AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
             var own = new CheckBox { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
             RoutedEventHandler ownSet = delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); }; own.Checked += ownSet; own.Unchecked += ownSet;
@@ -1163,12 +1267,13 @@ namespace Deskside
         // ---- shortcut and plug events
 
         // Only held while the camera is on, so other apps can use these keys the rest of the time.
+        const int Keys = 9;
         void EffectKeys(bool on)
         {
             IntPtr h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return;
             int taken = 0;
-            for (int i = 0; i < EffectEngine.Bursts.Length; i++) { UnregisterHotKey(h, 10 + i); if (on && !RegisterHotKey(h, 10 + i, 0x4003, 0x31 + i)) taken++; }
-            if (taken > 0) Say("Another app already uses " + (taken == 1 ? "one" : "some") + " of the Ctrl+Alt+1 to 4 shortcuts, so not all of them will work.");
+            for (int i = 0; i < Keys; i++) { UnregisterHotKey(h, 10 + i); if (on && !RegisterHotKey(h, 10 + i, 0x4003, 0x31 + i)) taken++; }
+            if (taken > 0) Say("Another app already uses " + (taken == 1 ? "one" : "some") + " of the Ctrl+Alt+1 to 9 shortcuts, so not all of them will work.");
         }
 
         bool SetShortcut(bool on)
@@ -1214,12 +1319,14 @@ namespace Deskside
             if (args.Length == 2 && args[0] == "--camerafeed") return SelfTest.Feed(int.Parse(args[1]));
             if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1], false);
             if (args.Length == 2 && args[0] == "--selftest-quiet") return SelfTest.Run(args[1], true);   // changes no device settings
-            var app = new Application();
-            Look.Load(app);
             bool shots = args.Length == 2 && args[0] == "--screens";
+            if (!shots && Running.Ask(AppDomain.CurrentDomain.BaseDirectory, "show")) return 0;   // already running, so bring that one up
+            var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+            Look.Load(app);
             string problem;
             var window = new MainWindow(Settings.Load(out problem), problem);
             if (args.Contains("--minimized")) window.WindowState = WindowState.Minimized;
+            if (args.Contains("--background")) { window.StartHidden = true; window.ShowInTaskbar = false; window.WindowState = WindowState.Minimized; }
             if (shots) window.KeepSizes = false; if (shots) window.Loaded += async delegate { await Screens(app, window, args[1]); app.Shutdown(); };
             return app.Run(window);
         }
@@ -1312,7 +1419,7 @@ namespace Deskside
                 try { CameraPreview.Arrange(pin.AddrOfPinnedObject(), to, 2, 2, true, true); } finally { pin.Free(); }
                 return to[0] == 4 && to[4] == 3 && to[8] == 2 && to[12] == 1 ? null : string.Join(",", to);
             });
-            foreach (var each in Filter.BuiltIn.Skip(1))
+            foreach (var each in Filter.Ready.Skip(1))
             {
                 var f = each; double ms = 0;
                 check("filter " + f.Key + " keeps up with 30 pictures a second", delegate
@@ -1366,18 +1473,21 @@ namespace Deskside
             }
         }
 
+        static readonly FaceSpot Head = new FaceSpot { X = 0.5, Y = 0.5, Size = 0.2, Alpha = 1 };   // where the test card's face is
+
         static void EffectChecks(Action<string, Func<string>> check, StringBuilder log)
         {
             const int w = 1280, h = 720; var card = TestCard(w, h);
+            check("every effect has its drawing", delegate { var e = new EffectEngine(); return EffectEngine.Lasting.Concat(EffectEngine.Bursts).FirstOrDefault(n => !e.Draws(n)); });
             check("no effects leaves the picture untouched", delegate { var p = (byte[])card.Clone(); new EffectEngine().Apply(p, w, h, 1); return p.SequenceEqual(card) ? null : "changed"; });
             foreach (var each in EffectEngine.Lasting.Concat(EffectEngine.Bursts))
             {
                 string name = each; bool burst = EffectEngine.Bursts.Contains(name); double worst = 0, total = 0;
                 check("effect " + name + " shows and keeps up at 1280x720", delegate
                 {
-                    var e = new EffectEngine(); if (burst) e.Burst(name); else e.On = new[] { name };
+                    var e = new EffectEngine { Face = Head }; if (burst) e.Burst(name); else e.On = new[] { name };
                     var p = new byte[card.Length]; bool changed = false; int n = 0;
-                    var tiny = TestCard(33, 17); var small = new EffectEngine { On = e.On }; if (burst) small.Burst(name);
+                    var tiny = TestCard(33, 17); var small = new EffectEngine { On = e.On, Face = Head }; if (burst) small.Burst(name);
                     for (double t = 0; t < 4.4; t += 0.1, n++)
                     {
                         // Ghost trails only show when something moves, so slide the picture.
@@ -1422,11 +1532,11 @@ namespace Deskside
         // One picture showing every built-in filter, or every effect, on a drawn test card.
         internal static BitmapSource Sheet(bool effects)
         {
-            const int w = 320, h = 240; var names = EffectEngine.Lasting.Concat(EffectEngine.Bursts).ToArray(); int n = effects ? names.Length : Filter.BuiltIn.Length, cols = 5, rows = (n + cols - 1) / cols;
+            const int w = 320, h = 240; var names = EffectEngine.Lasting.Concat(EffectEngine.Bursts).ToArray(); var looks = Filter.Ready.ToArray(); int n = effects ? names.Length : looks.Length, cols = 6, rows = (n + cols - 1) / cols;
             var sheet = new WriteableBitmap(w * cols, h * rows, 96, 96, PixelFormats.Bgr32, null);
             for (int i = 0; i < n; i++) { var p = TestCard(w, h);
-                if (!effects) new FilterEngine().Apply(p, w, h, Filter.BuiltIn[i].Value);
-                else { var e = new EffectEngine(); if (i < EffectEngine.Lasting.Length) e.On = new[] { names[i] }; else e.Burst(names[i]); for (int k = 0; k < 12; k++) { p = TestCard(w, h); if (names[i] == "Ghost trails") Buffer.BlockCopy(p, 0, p, k * 32, p.Length - k * 32); e.Apply(p, w, h, k * 0.165); } }
+                if (!effects) new FilterEngine().Apply(p, w, h, looks[i].Value);
+                else { var e = new EffectEngine { Face = Head }; if (i < EffectEngine.Lasting.Length) e.On = new[] { names[i] }; else e.Burst(names[i]); for (int k = 0; k < 12; k++) { p = TestCard(w, h); if (names[i] == "Ghost trails") Buffer.BlockCopy(p, 0, p, k * 32, p.Length - k * 32); e.Apply(p, w, h, k * 0.165); } }
                  sheet.WritePixels(new Int32Rect(i % cols * w, i / cols * h, w, h), p, w * 4, 0); }
             return sheet;
         }

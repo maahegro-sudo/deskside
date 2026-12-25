@@ -16,7 +16,7 @@ namespace Deskside
     // One look: black, with an icy blue for whatever is on. It doesn't follow the light or dark setting in Windows.
     static class Look
     {
-        public const string Credit = "Made by Hegro";
+        public const string Credit = "Made by Claude, prompted by Hegro";
 
         public static void Load(Application app)
         {

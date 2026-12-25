@@ -6,10 +6,42 @@ using System.Threading.Tasks;
 
 namespace Deskside
 {
-    class EffectEngine
+    partial class EffectEngine
     {
-        public static readonly string[] Lasting = { "Snow", "Ghost trails", "Neon edges", "Ripple", "Kaleidoscope", "Glitch", "Old TV" };
-        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles" };
+        // As shown in the app, in groups.
+        public static readonly KeyValuePair<string, string[]>[] Groups = {
+            Group("Christmas", "Christmas lights", "Garland", "Hanging baubles", "Santa's sleigh", "Santa hat", "Reindeer", "Frosted window", "Snow"),
+            Group("Nature", "Rain", "Falling leaves", "Cherry blossom", "Butterflies", "Fireflies", "Underwater", "Aurora", "Drifting fog"),
+            Group("Light", "Bokeh lights", "Sparkles", "Embers", "Light leaks", "Disco lights", "Neon frame", "Starfield"),
+            Group("Fun", "Floating hearts", "Music notes", "Crown", "Code rain"),
+            Group("Picture styles", "Ghost trails", "Neon edges", "Ripple", "Kaleidoscope", "Mirror halves", "Fisheye", "Glitch", "Old TV", "VHS tape", "Hologram", "Pencil sketch", "Comic dots", "Thermal", "Night vision"),
+        };
+        public static readonly string[] Lasting = Groups.SelectMany(g => g.Value).ToArray();
+        // The first nine have shortcuts.
+        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles", "Snowball", "Gifts", "Balloons", "Party poppers", "Spotlight", "Shooting stars", "Gold coins", "Rose petals" };
+        static readonly string[] worn = { "Santa hat", "Reindeer", "Crown" };
+        static KeyValuePair<string, string[]> Group(string name, params string[] each) { return new KeyValuePair<string, string[]>(name, each); }
+        static KeyValuePair<string, Action<double>> Step(string name, Action<double> draw) { return new KeyValuePair<string, Action<double>>(name, draw); }
+
+        // In the order they're drawn: first what changes the picture, then what goes on top, the farthest away first.
+        readonly KeyValuePair<string, Action<double>>[] lasting; readonly Dictionary<string, Action<int, double>> once;
+
+        public EffectEngine()
+        {
+            lasting = new[] {
+                Step("Mirror halves", MirrorHalves), Step("Fisheye", Fisheye), Step("Kaleidoscope", Kaleidoscope), Step("Ripple", Ripple), Step("Pencil sketch", Sketch), Step("Comic dots", ComicDots), Step("Neon edges", Neon), Step("Thermal", Thermal), Step("Night vision", NightVision), Step("Hologram", Hologram), Step("Ghost trails", Trails), Step("Code rain", CodeRain),
+                Step("Underwater", Underwater), Step("Aurora", Aurora), Step("Starfield", Starfield), Step("Disco lights", Disco), Step("Bokeh lights", Bokeh), Step("Light leaks", Leaks), Step("Drifting fog", Fog), Step("Embers", Embers), Step("Fireflies", Fireflies),
+                Step("Reindeer", Reindeer), Step("Santa hat", SantaHat), Step("Crown", Crown), Step("Santa's sleigh", Sleigh), Step("Frosted window", Frost), Step("Hanging baubles", Baubles), Step("Garland", Garland), Step("Christmas lights", ChristmasLights),
+                Step("Butterflies", Butterflies), Step("Floating hearts", FloatingHearts), Step("Music notes", Notes), Step("Cherry blossom", Blossom), Step("Falling leaves", Leaves), Step("Rain", Rain), Step("Snow", Snow), Step("Sparkles", Sparkles), Step("Neon frame", NeonFrame),
+                Step("Glitch", Glitch), Step("VHS tape", Vhs), Step("Old TV", OldTv),
+            };
+            once = new Dictionary<string, Action<int, double>> { { "Confetti", Confetti }, { "Hearts", Hearts }, { "Fireworks", Fireworks }, { "Bubbles", Bubbles }, { "Snowball", Snowball }, { "Gifts", Gifts }, { "Balloons", Balloons }, { "Party poppers", Poppers }, { "Spotlight", Spotlight }, { "Shooting stars", ShootingStars }, { "Gold coins", Coins }, { "Rose petals", RosePetals } };
+        }
+
+        public bool Draws(string name) { return once.ContainsKey(name) || lasting.Any(s => s.Key == name); }
+
+        // Some are worn, so the camera has to look for a face.
+        public bool NeedsFace { get { foreach (string name in on) if (Array.IndexOf(worn, name) >= 0) return true; return false; } }
         const double BurstLength = 4.5;
 
         class Playing { public string Name; public double Start = -1; public int Seed; }
@@ -33,13 +65,8 @@ namespace Deskside
             px = pixels; w = width; h = height;
             var now = on;
             if (copy == null || copy.Length != px.Length) { copy = new byte[px.Length]; trail = null; }
-            if (now.Contains("Kaleidoscope")) Kaleidoscope(t);
-            if (now.Contains("Ripple")) Ripple(t);
-            if (now.Contains("Neon edges")) Neon(t);
-            if (now.Contains("Ghost trails")) Trails(); else trail = null;
-            if (now.Contains("Glitch")) Glitch(t);
-            if (now.Contains("Old TV")) OldTv(t);
-            if (now.Contains("Snow")) Snow(t);
+            if (!now.Contains("Ghost trails")) trail = null;
+            foreach (var step in lasting) if (now.Contains(step.Key)) step.Value(t);
             Playing[] bursts;
             lock (playing)
             {
@@ -50,8 +77,7 @@ namespace Deskside
             foreach (var p in bursts)
             {
                 double age = t - p.Start;
-                if (p.Name == "Confetti") Confetti(p.Seed, age); else if (p.Name == "Hearts") Hearts(p.Seed, age);
-                else if (p.Name == "Fireworks") Fireworks(p.Seed, age); else Bubbles(p.Seed, age);
+                once[p.Name](p.Seed, age);
             }
         }
 
@@ -86,17 +112,7 @@ namespace Deskside
 
         // ---- lasting effects
 
-        void Snow(double t)
-        {
-            for (int i = 0; i < 130; i++)
-            {
-                double depth = 0.35 + Rand(1, i, 0) * 0.65, r = Math.Max(1, depth * h / 130.0);
-                double fall = (Rand(1, i, 1) + t * (0.07 + depth * 0.13)) % 1.0;
-                Disc((Rand(1, i, 2) + Math.Sin(t * 0.7 + i) * 0.02) * w, fall * (h + 4 * r) - 2 * r, r, 0xFFFFFF, 0.45 + depth * 0.5);
-            }
-        }
-
-        void Trails()
+        void Trails(double t)
         {
             if (trail == null) { trail = (byte[])px.Clone(); return; }
             Parallel.For(0, h, y =>

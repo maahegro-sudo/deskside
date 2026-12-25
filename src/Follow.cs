@@ -15,9 +15,9 @@ namespace Deskside
     {
         public class Face { public double X, Y, Size; public double Seen; }   // middle and width as shares of the picture; when, in seconds
 
-        const int Across = 480; const double Every = 0.12;
+        const int Across = 480, Fine = 960; const double Every = 0.12;
         readonly AutoResetEvent work = new AutoResetEvent(false); readonly Thread thread;
-        byte[] grey; int width, height; double taken = -1, last = -1; volatile bool busy, closed; volatile Face face; volatile string problem;
+        byte[] grey; int width, height; double taken = -1, last = -1; volatile bool busy, closed; bool closer; volatile Face face; volatile string problem;
 
         public Face Latest { get { return face; } }
         public string Problem { get { return problem; } }
@@ -28,7 +28,9 @@ namespace Deskside
         public void Offer(byte[] px, int w, int h, double t)
         {
             if (busy || problem != null || t - last < Every) return;
-            int aw = Math.Min(Across, w), ah = Math.Max(1, h * aw / w);
+            // Someone far away is small, so look closer every other time until the face is large again.
+            closer = !closer && (face == null || t - face.Seen > Every * 3 || face.Size < 0.13);
+            int aw = Math.Min(closer ? Fine : Across, w), ah = Math.Max(1, h * aw / w);
             if (grey == null || width != aw || height != ah) { grey = new byte[aw * ah]; width = aw; height = ah; }
             for (int y = 0, o = 0; y < ah; y++)
             {
@@ -85,10 +87,11 @@ namespace Deskside
             return to + (off + step) * decay;
         }
 
-        public Framing Next(FaceFinder.Face face, double wantedZoom, double t)
+        // With the zoom locked it stays where it is when the face is lost, for example too far away to make out.
+        public Framing Next(FaceFinder.Face face, double wantedZoom, double t, bool locked)
         {
             double dt = before < 0 ? 0 : Math.Min(0.2, t - before); before = t;
-            // With nobody in view, ease back to the whole picture until someone returns.
+            // Otherwise ease back to the whole picture until someone returns.
             bool seen = face != null && t - face.Seen < LostAfter;
             if (seen)
             {
@@ -97,10 +100,10 @@ namespace Deskside
                 if (off > 0.07) moving = true;
                 if (moving) { aimX = fx; aimY = fy; if (Math.Max(Math.Abs(x - aimX), Math.Abs(y - aimY)) * wantedZoom < 0.015) moving = false; }
             }
-            double edge = 0.5 / wantedZoom, toX = seen ? Math.Max(edge, Math.Min(1 - edge, aimX)) : 0.5, toY = seen ? Math.Max(edge, Math.Min(1 - edge, aimY)) : 0.5;
+            double edge = 0.5 / wantedZoom, toX = seen || locked ? Math.Max(edge, Math.Min(1 - edge, aimX)) : 0.5, toY = seen || locked ? Math.Max(edge, Math.Min(1 - edge, aimY)) : 0.5;
             if (dt > 0)
             {
-                x = Glide(x, toX, ref vx, seen ? 0.45 : 1.2, dt); y = Glide(y, toY, ref vy, seen ? 0.45 : 1.2, dt); zoom = Glide(zoom, seen ? wantedZoom : 1, ref vz, seen ? 0.7 : 1.2, dt);
+                x = Glide(x, toX, ref vx, seen ? 0.45 : 1.2, dt); y = Glide(y, toY, ref vy, seen ? 0.45 : 1.2, dt); zoom = Glide(zoom, seen || locked ? wantedZoom : 1, ref vz, seen ? 0.7 : 1.2, dt);
             }
             return new Framing { Zoom = zoom, X = x, Y = y }.Checked();
         }
