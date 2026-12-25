@@ -1,6 +1,33 @@
-The model in this folder, person.onnx, is MediaPipe Selfie Segmentation by Google, in the ONNX form published at
-https://huggingface.co/onnx-community/mediapipe_selfie_segmentation, used under the Apache License 2.0 below.
-Changed for Deskside: rewritten for an older ONNX version (opset 12), so more versions of Windows can run it. The weights are the same.
+Both models in this folder join two published ones, and take and give whole camera pictures. The weights are the same, stored in half the space.
+They were rewritten for an older ONNX version (opset 12), so more versions of Windows can run them.
+
+1. The outline: Longpipe by Sam Bhattacharyya, https://huggingface.co/Longpipe/longpipe, "xl" in person.onnx and "medium" in person-light.onnx,
+   used under the MIT License below.
+2. The second opinion on who is there: MediaPipe Selfie Segmentation by Google, in the ONNX form published at
+   https://huggingface.co/onnx-community/mediapipe_selfie_segmentation, used under the Apache License 2.0 further below.
+
+
+MIT License
+
+Copyright (c) 2026 Sam Bhattacharyya
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of these model weights and associated files (the "Weights"), to deal in the
+Weights without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Weights, and to permit persons to whom the Weights are furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Weights.
+
+THE WEIGHTS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE WEIGHTS OR THE USE OR OTHER DEALINGS IN THE
+WEIGHTS.
 
 
                                  Apache License

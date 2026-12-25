@@ -193,24 +193,37 @@ namespace Deskside
     // Puts the chosen background behind the person in each picture of the camera.
     class Behind : IDisposable
     {
-        CutOut cut; Backdrop shown, coming; int w, h; string told; bool toldCut, rested; double last;
+        CutOut cut; Backdrop shown, coming; int w, h; string told; bool toldCut, rested, open; double last, since; byte[] hold;
         public volatile string Problem;   // why the chosen one can't be shown
 
         public void Apply(byte[] px, int width, int height, string key, double now)
         {
-            if (key == null) { if (cut != null) Dispose(); return; }
-            if (cut == null) cut = new CutOut(); if (w != width || h != height) { Drop(); w = width; h = height; }
+            if (key == null) { if (cut != null) Dispose(); open = true; return; }
+            if (cut == null) cut = new CutOut(); if (w != width || h != height) { Drop(); hold = null; w = width; h = height; }
+            if (Wait(px, key, now)) return;
             bool quick = !rested && now - last < 0.024; rested = quick; last = now; cut.Look(px, width, height, quick); if (cut.Problem != null && !toldCut) { toldCut = true; Problem = cut.Problem; }
             if (key == "Soft blur" || key == "Strong blur") { Drop(); cut.Put(px, cut.Problem != null ? Backdrop.Dark : cut.Blur(key == "Soft blur" ? 3 : 7)); return; }
-            // The last one stays until the next is ready.
-            string open = coming != null ? coming.Key : shown != null ? shown.Key : null; if (open != key) { if (coming != null) coming.Dispose(); coming = new Backdrop(key, width, height); }
-            if (coming != null && coming.Ready) { if (shown != null) shown.Dispose(); shown = coming; coming = null; }
+            Fetch(key);
             if (shown != null && shown.Problem != null && told != key) { told = key; Problem = shown.Problem; }
             cut.Put(px, shown == null || shown.Problem != null ? Backdrop.Dark : shown.Now(now));
+        }
+        // The last one stays until the next is ready.
+        void Fetch(string key)
+        {
+            string got = coming != null ? coming.Key : shown != null ? shown.Key : null; if (got != key) { if (coming != null) coming.Dispose(); coming = new Backdrop(key, w, h); }
+            if (coming != null && coming.Ready) { if (shown != null) shown.Dispose(); shown = coming; coming = null; }
+        }
+        // Until everything is ready, the last picture from before stays, so other apps don't get a black one. When there was none, the room must not show, so it's dark.
+        bool Wait(byte[] px, string key, double now)
+        {
+            bool blur = key == "Soft blur" || key == "Strong blur", ready = cut.Ready; if (ready && hold == null) return false; if (!blur) Fetch(key);
+            if (hold == null) { since = now; hold = new byte[px.Length]; if (open) Buffer.BlockCopy(px, 0, hold, 0, px.Length); else for (int i = 0; i < hold.Length; i += 4) Buffer.BlockCopy(Backdrop.Dark.Px, 0, hold, i, 4); open = false; }
+            if (ready && (blur || shown != null || now - since > 3)) { hold = null; return false; }
+            Buffer.BlockCopy(hold, 0, px, 0, px.Length); return true;
         }
         void Drop() { if (shown != null) shown.Dispose(); if (coming != null) coming.Dispose(); shown = coming = null; }
         // Lets go of a file, so it can be deleted.
         public void Release(int wait) { foreach (var each in new[] { shown, coming }) if (each != null) each.Close(wait); }
-        public void Dispose() { Drop(); if (cut != null) cut.Dispose(); cut = null; told = null; toldCut = false; }
+        public void Dispose() { Drop(); if (cut != null) cut.Dispose(); cut = null; hold = null; told = null; toldCut = false; }
     }
 }

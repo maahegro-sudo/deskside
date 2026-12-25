@@ -49,7 +49,7 @@ Made by Claude, prompted by Hegro.
 
 ### Backgrounds
 
-Hide your room and put something else behind you, without a green screen. Open the **Background** tab and turn on **Remove my background**. It shows in Discord, OBS and other apps too, and all of it happens on your PC.
+Hide your room and put something else behind you, without a green screen. Open the **Background** tab and turn on **Remove my background**. The outline follows your hair, hands and clothes closely, and the color of your room is taken out of soft edges. It shows in Discord, OBS and other apps too, and all of it happens on your PC.
 
 - **Simple:** soft or strong blur, a green screen, black, white or slate
 - **Still:** window light, brick loft, library, wood and light, hex lights, city at night, mountain lake, misty forest, desert dunes, quiet beach, ringed planet, blue hour and peach
@@ -349,7 +349,9 @@ If it isn't listed, close that app completely and open it again.
 
 **A hat sits badly or lags behind.** Face tracking works best in good light with your whole head in the picture. It takes a moment to find you again after your face was covered.
 
-**Bits of my room show around me.** Use an even light from the front, and try not to wear the same color as your wall. Other people and pictures of people behind you may stay visible.
+**Bits of my room show around me.** Use an even light from the front, and try not to wear the same color as your wall. Other people and pictures of people behind you may stay visible, and so may a large object right behind your shoulder.
+
+**The picture stops for a moment when I turn a background on.** That's normal. Deskside is getting the outline ready, which takes about half a second on a fast PC and longer on others.
 
 **My own background won't open.** Deskside plays what Windows can play. If a video is refused, save it as MP4 first.
 
@@ -357,7 +359,7 @@ If it isn't listed, close that app completely and open it again.
 
 **An effect plays when I don't want it.** Set that gesture to **Nothing**, or turn off **Play effects when I make a gesture**.
 
-**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC. Backgrounds, hand gestures, Follow my face and anything worn on your head also take some work, so switch off what you don't use.
+**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC. Backgrounds are quickest with a good graphics card. Without one, Deskside uses a lighter outline that's a little less exact and needs more of the processor. Hand gestures, Follow my face and anything worn on your head also take some work, so switch off what you don't use.
 
 **Is my picture sent anywhere?** Not by Deskside. Faces, hands and your background are worked out on your PC. Pictures are only saved when you take a photo. Deskside only goes online for updates and their release notes.
 
@@ -369,4 +371,4 @@ If it isn't listed, close that app completely and open it again.
 
 **Release:** push to `main`. GitHub builds the installer, checks that every page opens and publishes it with the next version number. Installed copies then update themselves. The commit message becomes the What's new text. To change the first two numbers of the version, edit `src/Look.cs`.
 
-**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). Hands are found with [MediaPipe palm detection](https://github.com/opencv/opencv_zoo/tree/main/models/palm_detection_mediapipe) and [hand pose](https://github.com/opencv/opencv_zoo/tree/main/models/handpose_estimation_mediapipe) by Google, in the versions from OpenCV Zoo, used under the Apache 2.0 license ([text](src/hand/LICENSE)). People are told apart from their background with [MediaPipe Selfie Segmentation](https://huggingface.co/onnx-community/mediapipe_selfie_segmentation) by Google, converted to an older file format, used under the Apache 2.0 license ([text](src/person/LICENSE)). All of them run on your PC with the machine learning that comes with Windows.
+**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). Hands are found with [MediaPipe palm detection](https://github.com/opencv/opencv_zoo/tree/main/models/palm_detection_mediapipe) and [hand pose](https://github.com/opencv/opencv_zoo/tree/main/models/handpose_estimation_mediapipe) by Google, in the versions from OpenCV Zoo, used under the Apache 2.0 license ([text](src/hand/LICENSE)). People are cut out from their background with [Longpipe](https://huggingface.co/Longpipe/longpipe) by Sam Bhattacharyya, used under the MIT license, together with [MediaPipe Selfie Segmentation](https://huggingface.co/onnx-community/mediapipe_selfie_segmentation) by Google, used under the Apache 2.0 license. Both were converted to an older file format ([texts](src/person/LICENSE)). All of them run on your PC with the machine learning that comes with Windows.

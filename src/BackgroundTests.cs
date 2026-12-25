@@ -51,7 +51,7 @@ namespace Deskside
                 {
                     int w = size[0], h = size[1]; var px = Someone(w, h); var was = (byte[])px.Clone(); using (var behind = new Behind())
                     {
-                        behind.Apply(px, w, h, "Green screen", 1); for (int n = 0; n < 60 && Dot(px, w, w / 20, h / 4)[1] < 100; n++) { System.Threading.Thread.Sleep(20); px = (byte[])was.Clone(); behind.Apply(px, w, h, "Green screen", 1.1 + n / 30.0); }
+                        behind.Apply(px, w, h, "Green screen", 1); for (int n = 0; n < 500 && Dot(px, w, w / 20, h / 4)[1] < 100; n++) { System.Threading.Thread.Sleep(20); px = (byte[])was.Clone(); behind.Apply(px, w, h, "Green screen", 1.1 + n / 30.0); }
                         Must(behind.Problem == null, behind.Problem); int[] room = Dot(px, w, w / 20, h / 4), face = Dot(px, w, w / 2, (int)(h * 0.42)), had = Dot(was, w, w / 2, (int)(h * 0.42));
                         Must(room[1] > 150 && room[2] < 40, w + "x" + h + ": the room still shows " + string.Join(",", room)); Must(Enumerable.Range(0, 3).All(c => Math.Abs(face[c] - had[c]) < 12), w + "x" + h + ": the face changed " + string.Join(",", face));
                     }
@@ -66,7 +66,7 @@ namespace Deskside
             {
                 var px = Someone(640, 360); using (var behind = new Behind())
                 {
-                    for (int n = 0; n < 60 && behind.Problem == null; n++) { px = Someone(640, 360); behind.Apply(px, 640, 360, "mine:gone.png", 1 + n / 30.0); System.Threading.Thread.Sleep(20); }
+                    for (int n = 0; n < 500 && behind.Problem == null; n++) { px = Someone(640, 360); behind.Apply(px, 640, 360, "mine:gone.png", 1 + n / 30.0); System.Threading.Thread.Sleep(20); }
                     var room = Dot(px, 640, 30, 90); Must(behind.Problem != null, "it doesn't say so"); Must(room.Max() < 60, "the room shows " + string.Join(",", room)); return null;
                 }
             });
