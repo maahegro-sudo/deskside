@@ -1,0 +1,301 @@
+// Moving special effects, drawn over each filtered frame. Some stay on; bursts play once.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace Deskside
+{
+    class EffectEngine
+    {
+        public static readonly string[] Lasting = { "Snow", "Ghost trails", "Neon edges", "Ripple", "Kaleidoscope", "Glitch", "Old TV" };
+        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles" };
+        const double BurstLength = 4.5;
+
+        class Playing { public string Name; public double Start = -1; public int Seed; }
+
+        volatile string[] on = new string[0];
+        readonly List<Playing> playing = new List<Playing>();
+        int seeds;
+        byte[] copy, trail; int w, h; byte[] px;
+
+        public string[] On { get { return on; } set { on = value; } }
+
+        public void Burst(string name)
+        {
+            // A cap keeps a held-down shortcut from slowing the picture.
+            lock (playing) if (playing.Count < 6) playing.Add(new Playing { Name = name, Seed = ++seeds * 7919 });
+        }
+
+        // t is seconds since the camera started.
+        public void Apply(byte[] pixels, int width, int height, double t)
+        {
+            px = pixels; w = width; h = height;
+            var now = on;
+            if (copy == null || copy.Length != px.Length) { copy = new byte[px.Length]; trail = null; }
+            if (now.Contains("Kaleidoscope")) Kaleidoscope(t);
+            if (now.Contains("Ripple")) Ripple(t);
+            if (now.Contains("Neon edges")) Neon(t);
+            if (now.Contains("Ghost trails")) Trails(); else trail = null;
+            if (now.Contains("Glitch")) Glitch(t);
+            if (now.Contains("Old TV")) OldTv(t);
+            if (now.Contains("Snow")) Snow(t);
+            Playing[] bursts;
+            lock (playing)
+            {
+                foreach (var p in playing) if (p.Start < 0) p.Start = t;
+                playing.RemoveAll(p => t - p.Start > BurstLength);
+                bursts = playing.ToArray();
+            }
+            foreach (var p in bursts)
+            {
+                double age = t - p.Start;
+                if (p.Name == "Confetti") Confetti(p.Seed, age); else if (p.Name == "Hearts") Hearts(p.Seed, age);
+                else if (p.Name == "Fireworks") Fireworks(p.Seed, age); else Bubbles(p.Seed, age);
+            }
+        }
+
+        // ---- helpers
+
+        // The same inputs always give the same number, so particles need no stored state.
+        static double Rand(int seed, int i, int k)
+        {
+            uint x = (uint)(seed * 73856093 ^ i * 19349663 ^ k * 83492791);
+            x ^= x >> 16; x *= 0x45d9f3b; x ^= x >> 16; x *= 0x45d9f3b; x ^= x >> 16;
+            return x / 4294967296.0;
+        }
+
+        void Dot(int x, int y, int colour, double alpha)
+        {
+            if (x < 0 || y < 0 || x >= w || y >= h || alpha <= 0) return;
+            int a = alpha >= 1 ? 256 : (int)(alpha * 256), i = (y * w + x) * 4;
+            px[i] += (byte)(((colour & 255) - px[i]) * a >> 8);
+            px[i + 1] += (byte)(((colour >> 8 & 255) - px[i + 1]) * a >> 8);
+            px[i + 2] += (byte)(((colour >> 16 & 255) - px[i + 2]) * a >> 8);
+        }
+
+        // Fills any shape given as "how far inside is this point", with a one-pixel soft edge.
+        void Shape(double cx, double cy, double reach, int colour, double alpha, Func<double, double, double> inside)
+        {
+            for (int y = (int)Math.Floor(cy - reach); y <= cy + reach; y++)
+                for (int x = (int)Math.Floor(cx - reach); x <= cx + reach; x++)
+                    Dot(x, y, colour, alpha * Math.Min(1, Math.Max(0, inside(x - cx, y - cy) + 0.5)));
+        }
+
+        void Disc(double cx, double cy, double r, int colour, double alpha) { Shape(cx, cy, r + 1, colour, alpha, (x, y) => r - Math.Sqrt(x * x + y * y)); }
+
+        // ---- lasting effects
+
+        void Snow(double t)
+        {
+            for (int i = 0; i < 130; i++)
+            {
+                double depth = 0.35 + Rand(1, i, 0) * 0.65, r = Math.Max(1, depth * h / 130.0);
+                double fall = (Rand(1, i, 1) + t * (0.07 + depth * 0.13)) % 1.0;
+                Disc((Rand(1, i, 2) + Math.Sin(t * 0.7 + i) * 0.02) * w, fall * (h + 4 * r) - 2 * r, r, 0xFFFFFF, 0.45 + depth * 0.5);
+            }
+        }
+
+        void Trails()
+        {
+            if (trail == null) { trail = (byte[])px.Clone(); return; }
+            Parallel.For(0, h, y =>
+            {
+                for (int i = y * w * 4, end = i + w * 4; i < end; i++)
+                {
+                    int old = trail[i] * 236 >> 8;
+                    int v = Math.Max((int)px[i], old);
+                    trail[i] = (byte)v; px[i] = (byte)((px[i] + v * 3) >> 2);
+                }
+            });
+        }
+
+        void Neon(double t)
+        {
+            Buffer.BlockCopy(px, 0, copy, 0, px.Length);
+            int row = w * 4; double turn = t * 0.6;
+            Parallel.For(0, h, y =>
+            {
+                double p = turn + y * 3.0 / h;
+                int b = (int)(150 + 105 * Math.Sin(p)), g = (int)(150 + 105 * Math.Sin(p + 2.1)), r = (int)(150 + 105 * Math.Sin(p + 4.2));
+                int up = y > 0 ? -row : 0, down = y < h - 1 ? row : 0;
+                for (int x = 0, i = y * row; x < w; x++, i += 4)
+                {
+                    int left = x > 0 ? -4 : 0, right = x < w - 1 ? 4 : 0;
+                    int e = Math.Abs(copy[i + right + 1] - copy[i + left + 1]) + Math.Abs(copy[i + down + 1] - copy[i + up + 1])
+                          + Math.Abs(copy[i + right + 2] - copy[i + left + 2]) + Math.Abs(copy[i + down + 2] - copy[i + up + 2]);
+                    e = Math.Min(255, Math.Max(0, e - 14) * 4);
+                    px[i] = (byte)Math.Min(255, (copy[i] >> 2) + (b * e >> 8)); px[i + 1] = (byte)Math.Min(255, (copy[i + 1] >> 2) + (g * e >> 8)); px[i + 2] = (byte)Math.Min(255, (copy[i + 2] >> 2) + (r * e >> 8));
+                }
+            });
+        }
+
+        void Ripple(double t)
+        {
+            Buffer.BlockCopy(px, 0, copy, 0, px.Length);
+            double size = h * 0.016;
+            var across = new int[h]; var down = new int[w];
+            for (int y = 0; y < h; y++) across[y] = (int)(Math.Sin(y * 18.0 / h + t * 2.4) * size);
+            for (int x = 0; x < w; x++) down[x] = (int)(Math.Sin(x * 18.0 / h + t * 1.9) * size);
+            Parallel.For(0, h, y =>
+            {
+                for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
+                    Take(i, Math.Max(0, Math.Min(w - 1, x + across[y])), Math.Max(0, Math.Min(h - 1, y + down[x])));
+            });
+        }
+
+        void Take(int i, int x, int y) { int s = (y * w + x) * 4; px[i] = copy[s]; px[i + 1] = copy[s + 1]; px[i + 2] = copy[s + 2]; }
+
+        void Kaleidoscope(double t)
+        {
+            Buffer.BlockCopy(px, 0, copy, 0, px.Length);
+            // Each pixel's angle and distance never change, and the folding only depends on the angle, so both are looked up.
+            double cx = w / 2.0, cy = h / 2.0; const int steps = 8192;
+            if (angle == null || shapeWidth != w || angle.Length != w * h) Polar();
+            if (foldX == null)
+            {
+                foldX = new float[steps]; foldY = new float[steps]; double slice = Math.PI / 3;
+                for (int k = 0; k < steps; k++)
+                {
+                    double a = k * 2 * Math.PI / steps; a = Math.Abs(a - slice * Math.Round(a / slice)) - Math.PI / 2;
+                    foldX[k] = (float)Math.Cos(a); foldY[k] = (float)Math.Sin(a);
+                }
+            }
+            int spin = (int)(t * 0.15 / (2 * Math.PI) * steps); float mx = (float)cx, my = (float)cy;
+            Parallel.For(0, h, y =>
+            {
+                for (int x = 0, n = y * w, i = n * 4; x < w; x++, n++, i += 4)
+                {
+                    int k = (angle[n] + spin) & (steps - 1); float r = far[n];
+                    Take(i, Math.Max(0, Math.Min(w - 1, (int)(mx + r * foldX[k]))), Math.Max(0, Math.Min(h - 1, (int)(my + r * foldY[k]))));
+                }
+            });
+        }
+
+        ushort[] angle; float[] far, foldX, foldY; int shapeWidth;
+        void Polar()
+        {
+            var a = new ushort[w * h]; far = new float[w * h]; shapeWidth = w;
+            Parallel.For(0, h, y =>
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    double dx = x - w / 2.0, dy = y - h / 2.0; far[y * w + x] = (float)(Math.Sqrt(dx * dx + dy * dy) * 0.75);
+                    a[y * w + x] = (ushort)((int)((Math.Atan2(dy, dx) / (2 * Math.PI) + 1) * 8192) & 8191);
+                }
+            });
+            angle = a;
+        }
+
+        // Slips a few bands sideways now and then. Brightness never flashes.
+        void Glitch(double t)
+        {
+            Buffer.BlockCopy(px, 0, copy, 0, px.Length);
+            int beat = (int)(t / 1.6); bool slip = t % 1.6 < 0.45; int step = (int)(t * 12);
+            int split = Math.Max(2, w / (slip ? 70 : 220)), band = Math.Max(4, h / 24);
+            Parallel.For(0, h, y =>
+            {
+                int k = y / band, move = slip && Rand(beat, k, 5) > 0.6 ? (int)((Rand(step, k, 6) - 0.5) * w * 0.16) : 0;
+                for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
+                {
+                    int m = Math.Max(0, Math.Min(w - 1, x + move)), l = Math.Max(0, m - split), r = Math.Min(w - 1, m + split);
+                    px[i] = copy[(y * w + l) * 4]; px[i + 1] = copy[(y * w + m) * 4 + 1]; px[i + 2] = copy[(y * w + r) * 4 + 2];
+                }
+            });
+        }
+
+        void OldTv(double t)
+        {
+            if (rim == null || rimWidth != w || rim.Length != w * h) Rim();
+            int line = Math.Max(2, h / 180); double roll = t * 0.12 % 1.0;
+            Parallel.For(0, h, y =>
+            {
+                double d = Math.Abs(y / (double)h - roll); d = Math.Min(d, 1 - d);
+                int k = (y / line % 2 == 0 ? 256 : 176) + (int)(Math.Max(0, 0.12 - d) * 260);
+                for (int n = y * w, i = n * 4, end = n + w; n < end; n++, i += 4)
+                {
+                    int m = k * rim[n];
+                    px[i] = (byte)Math.Min(255, px[i] * m >> 16); px[i + 1] = (byte)Math.Min(255, px[i + 1] * m >> 16); px[i + 2] = (byte)Math.Min(255, px[i + 2] * m >> 16);
+                }
+            });
+        }
+
+        // The dark rounded corners, worked out once per picture size.
+        short[] rim; int rimWidth;
+        void Rim()
+        {
+            var made = new short[w * h];
+            Parallel.For(0, h, y =>
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    double ex = Math.Abs(x * 2.0 / w - 1), ey = Math.Abs(y * 2.0 / h - 1);
+                    made[y * w + x] = (short)(256 * Math.Min(1, Math.Max(0, (1.06 - Math.Pow(Math.Pow(ex, 8) + Math.Pow(ey, 8), 0.125)) * 14)));
+                }
+            });
+            rim = made; rimWidth = w;
+        }
+
+        // ---- bursts
+
+        static readonly int[] party = { 0xF2545B, 0xF7B538, 0x3BB273, 0x3A86FF, 0xB15EFF, 0xFF8FA3 };
+
+        void Confetti(int seed, double age)
+        {
+            for (int i = 0; i < 150; i++)
+            {
+                double t = age - Rand(seed, i, 0) * 1.1; if (t < 0) continue;
+                double y = -0.06 + t * (0.28 + Rand(seed, i, 1) * 0.22) + t * t * 0.03, x = Rand(seed, i, 2) + Math.Sin(t * 3 + i) * 0.025;
+                double turn = t * (2 + Rand(seed, i, 3) * 4) + i, c = Math.Cos(turn), s = Math.Sin(turn);
+                double a = h / 75.0, b = a * 0.55 * (0.25 + 0.75 * Math.Abs(Math.Sin(t * 5 + i)));
+                Shape(x * w, y * h, a * 1.2 + 1, party[i % party.Length], Math.Min(1, (BurstLength - age) * 2), (px0, py0) => Math.Min(a - Math.Abs(px0 * c + py0 * s), b - Math.Abs(py0 * c - px0 * s)));
+            }
+        }
+
+        void Hearts(int seed, double age)
+        {
+            for (int i = 0; i < 26; i++)
+            {
+                double t = age - Rand(seed, i, 0) * 1.6; if (t < 0) continue;
+                double r = h * (0.022 + Rand(seed, i, 1) * 0.032), y = 1.08 - t * (0.3 + Rand(seed, i, 2) * 0.2), x = Rand(seed, i, 3) + Math.Sin(t * 2 + i) * 0.03;
+                Shape(x * w, y * h, r * 1.4, i % 3 == 0 ? 0xFF8FA3 : 0xE63956, 0.92 * Math.Min(1, (BurstLength - age) * 2), (dx, dy) =>
+                {
+                    double u = dx / r, v = -dy / r + 0.2, q = u * u + v * v - 0.8;
+                    return -(q * q * q - u * u * v * v * v) * r * 1.5;
+                });
+            }
+        }
+
+        void Fireworks(int seed, double age)
+        {
+            for (int k = 0; k < 5; k++)
+            {
+                double t = age - k * 0.6; if (t < 0 || t > 1.9) continue;
+                double cx = 0.15 + Rand(seed, k, 0) * 0.7, cy = 0.14 + Rand(seed, k, 1) * 0.36, spread = (1 - Math.Exp(-t * 3)) * (0.2 + Rand(seed, k, 2) * 0.1);
+                int colour = party[(k + seed) % party.Length];
+                for (int i = 0; i < 64; i++)
+                {
+                    double a = i * Math.PI / 32 + k, reach = spread * (0.45 + 0.55 * Rand(seed, i, k + 9));
+                    for (int tail = 0; tail < 3; tail++)
+                    {
+                        double f = 1 - tail * 0.07;
+                        Disc(cx * w + Math.Cos(a) * reach * f * h, (cy + t * t * 0.045 * f) * h + Math.Sin(a) * reach * f * h, Math.Max(0.8, h / 210.0 * f), tail == 0 ? 0xFFF4D6 : colour, (1 - t / 1.9) * (1 - tail * 0.25));
+                    }
+                }
+            }
+        }
+
+        void Bubbles(int seed, double age)
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                double t = age - Rand(seed, i, 0) * 1.5; if (t < 0) continue;
+                double r = h * (0.02 + Rand(seed, i, 1) * 0.045), x = (Rand(seed, i, 2) + Math.Sin(t * 1.7 + i) * 0.03) * w, y = (1.1 - t * (0.28 + Rand(seed, i, 3) * 0.2)) * h;
+                double fade = Math.Min(1, (BurstLength - age) * 2);
+                Disc(x, y, r, 0xBFE9FF, 0.16 * fade);
+                Shape(x, y, r + 1, 0xE8FAFF, 0.8 * fade, (dx, dy) => Math.Max(1, r * 0.06) - Math.Abs(Math.Sqrt(dx * dx + dy * dy) - r * 0.95));
+                Disc(x - r * 0.38, y - r * 0.38, r * 0.16, 0xFFFFFF, 0.85 * fade);
+            }
+        }
+    }
+}

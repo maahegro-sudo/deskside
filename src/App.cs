@@ -1,0 +1,1416 @@
+// Window, pages and saved settings.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Input = System.Windows.Input;
+
+[assembly: AssemblyTitle("Deskside")]
+
+namespace Deskside
+{
+    // Everything is kept in one readable file next to the program.
+    class Settings
+    {
+        public bool MuteShortcut, EffectShortcuts;
+        public List<string> Effects = new List<string>();   // lasting effects left on
+        // camera id -> look name -> control -> [value, auto]
+        public Dictionary<string, Dictionary<string, Dictionary<string, object>>> Looks = new Dictionary<string, Dictionary<string, Dictionary<string, object>>>();
+
+        public Dictionary<string, Filter> Filters = new Dictionary<string, Filter>();   // the user's own, by name
+        public Dictionary<string, Filter> Using = new Dictionary<string, Filter>();     // last filter per camera
+        public bool Mirror, FollowFace, Compact;
+        public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
+        public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
+        public List<string> Closed = new List<string>();   // sidebar categories folded away
+        public Dictionary<string, VideoMode> Quality = new Dictionary<string, VideoMode>();   // per camera
+        public Dictionary<string, Framing> Framings = new Dictionary<string, Framing>();       // per camera
+
+        static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskside-settings.json"); } }
+
+        public static Settings Load(out string problem)
+        {
+            problem = null;
+            if (!File.Exists(FilePath)) return new Settings();
+            try { return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings(); }
+            catch (Exception e)
+            {
+                // Keep the unreadable file so nothing saved is lost.
+                string kept = FilePath + ".unreadable";
+                try { File.Copy(FilePath, kept, true); } catch (IOException) { }
+                problem = "Your saved settings couldn't be read, so Deskside started fresh. The old file is kept as " + Path.GetFileName(kept) + ". (" + e.Message + ")";
+                return new Settings();
+            }
+        }
+
+        public void Save() { File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(this)); }
+    }
+
+    class MainWindow : Window
+    {
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, int modifiers, int key);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+
+        readonly Settings settings;
+        readonly ListBox nav = new ListBox();
+        readonly List<Action> categories = new List<Action>();   // refresh each category heading
+        readonly StackPanel page = new StackPanel { MaxWidth = 760, Margin = new Thickness(36, 30, 36, 36) };
+        readonly ScrollViewer scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        readonly TextBlock notice = new TextBlock();
+        readonly Border noticeBar;
+        readonly DispatcherTimer fast = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        readonly DispatcherTimer slow = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        readonly DispatcherTimer rescan = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+
+        readonly DispatcherTimer saveSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+
+        List<Camera> cameras = new List<Camera>();
+        List<AudioDevice> audio = new List<AudioDevice>();
+        List<InputDevice> inputs = new List<InputDevice>();
+        readonly Dictionary<string, TextBlock> navStatus = new Dictionary<string, TextBlock>();
+        string selected, audioSignature;
+        bool inputsLoading, filling;
+        Action onFast, onSlow, onLeave;
+        CameraPreview live; string liveId;
+
+        // A camera page set aside while its camera keeps running.
+        class Aside { public string Id; public List<UIElement> Parts; public Action Slow, Leave; }
+        Aside aside; FramePipe pipe;
+
+        // Compact mode shows either the device list or one page. A camera page keeps its picture on top and its cards in tabs.
+        static readonly string[] tabNames = { "Adjustments", "Filters", "Effects", "Video" };
+        readonly Dictionary<string, Button> tabs = new Dictionary<string, Button>();
+        readonly Grid grid = new Grid(), stage = new Grid(), tabRow = new Grid(), bar = new Grid();
+        readonly TextBlock barTitle = Text("", "Section");
+        readonly Button undo = Button("Undo", false, delegate { }), sizeButton = Button("Compact mode", false, delegate { });
+        Button back, resetHere; Border sideBorder; DockPanel main;
+        bool compact, browsing; string tab = "Adjustments", section;
+        Size fullSize = new Size(1060, 760), compactSize = new Size(430, 800);
+        internal bool KeepSizes = true;
+        UserControl pinned; StackPanel pinnedHome; Action undoing;
+
+        public MainWindow(Settings settings, string problem)
+        {
+            this.settings = settings;
+            Title = "Deskside"; Width = fullSize.Width; Height = fullSize.Height; ResizeMode = ResizeMode.CanResize; MinWidth = 640; MinHeight = 460;
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            SetResourceReference(BackgroundProperty, "Ground"); Look.Frame(this);
+
+            var word = Text("Deskside", "Section"); word.FontSize = 18; word.VerticalAlignment = VerticalAlignment.Center;
+            var lens = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 10, 0) };
+            var ring = new System.Windows.Shapes.Ellipse { StrokeThickness = 3 }; ring.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Ink"); lens.Children.Add(ring);
+            var iris = new System.Windows.Shapes.Ellipse { Margin = new Thickness(6) }; iris.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Ice"); lens.Children.Add(iris);
+            var name = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 20, 16, 8) }; name.Children.Add(lens); name.Children.Add(word);
+            var side = new DockPanel();
+            DockPanel.SetDock(name, Dock.Top); side.Children.Add(name);
+            var credit = Text(Look.Credit, "Quiet"); credit.FontSize = 12; credit.Margin = new Thickness(21, 10, 16, 14); DockPanel.SetDock(credit, Dock.Bottom); side.Children.Add(credit);
+            sizeButton.Margin = new Thickness(12, 10, 12, 0); DockPanel.SetDock(sizeButton, Dock.Bottom); side.Children.Add(sizeButton);
+            sizeButton.Click += delegate { SetCompact(!compact); settings.Compact = compact; Try(settings.Save); };
+            side.Children.Add(nav);
+            sideBorder = new Border { Child = side, BorderThickness = new Thickness(0, 0, 1, 0) };
+            sideBorder.SetResourceReference(Border.BackgroundProperty, "Side"); sideBorder.SetResourceReference(Border.BorderBrushProperty, "Line");
+            AutomationProperties.SetName(nav, "Devices"); Input.KeyboardNavigation.SetTabNavigation(nav, Input.KeyboardNavigationMode.Continue);
+
+            var dismiss = new Button { Content = "Dismiss", Margin = new Thickness(12, 0, 0, 0) };
+            var noticeRow = new DockPanel(); DockPanel.SetDock(dismiss, Dock.Right); DockPanel.SetDock(undo, Dock.Right); undo.Margin = new Thickness(12, 0, 0, 0);
+            undo.Click += delegate { noticeBar.Visibility = Visibility.Collapsed; var u = undoing; undoing = null; if (u != null) Try(u); };
+            notice.VerticalAlignment = VerticalAlignment.Center; AutomationProperties.SetLiveSetting(notice, AutomationLiveSetting.Assertive);
+            noticeRow.Children.Add(dismiss); noticeRow.Children.Add(undo); noticeRow.Children.Add(notice);
+            noticeBar = new Border { Child = noticeRow, Padding = new Thickness(20, 10, 14, 10), BorderThickness = new Thickness(0, 0, 0, 2), Visibility = Visibility.Collapsed };
+            noticeBar.SetResourceReference(Border.BackgroundProperty, "Panel"); noticeBar.SetResourceReference(Border.BorderBrushProperty, "Alert");
+            dismiss.Click += delegate { noticeBar.Visibility = Visibility.Collapsed; };
+
+            scroller.Content = page;
+            back = Button("\uE72B", false, delegate { browsing = true; Arrange(); var item = nav.SelectedItem as ListBoxItem; if (item != null) item.Focus(); });
+            back.SetResourceReference(StyleProperty, "Icon"); back.Margin = new Thickness(10, 8, 0, 8); back.ToolTip = "All devices"; AutomationProperties.SetName(back, "Back to all devices");
+            resetHere = Button("Reset", false, delegate { var b = page.Children.OfType<Button>().FirstOrDefault(); if (b != null) b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); });
+            resetHere.Margin = new Thickness(0, 8, 10, 8); resetHere.ToolTip = "Reset this camera to default settings"; AutomationProperties.SetName(resetHere, "Reset to default settings, compact");
+            barTitle.TextWrapping = TextWrapping.NoWrap; barTitle.TextTrimming = TextTrimming.CharacterEllipsis; barTitle.VerticalAlignment = VerticalAlignment.Center; barTitle.TextAlignment = TextAlignment.Center; barTitle.Margin = new Thickness(8, 0, 8, 0);
+            foreach (var w in new[] { new GridLength(80), new GridLength(1, GridUnitType.Star), new GridLength(80) }) bar.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+            back.HorizontalAlignment = HorizontalAlignment.Left; resetHere.HorizontalAlignment = HorizontalAlignment.Right;
+            Grid.SetColumn(barTitle, 1); Grid.SetColumn(resetHere, 2); bar.Children.Add(back); bar.Children.Add(barTitle); bar.Children.Add(resetHere);
+            bar.SetResourceReference(Panel.BackgroundProperty, "Side");
+            var power = Button("\uE7E8", false, delegate { if (pinned != null) ((Action)pinned.Tag)(); });
+            power.SetResourceReference(StyleProperty, "Icon"); power.Margin = new Thickness(10); power.HorizontalAlignment = HorizontalAlignment.Right; power.VerticalAlignment = VerticalAlignment.Bottom;
+            power.ToolTip = "Turn the preview on or off"; AutomationProperties.SetName(power, "Turn the preview on or off"); stage.Children.Add(power);
+            for (int i = 0; i < tabNames.Length; i++)
+            {
+                string t = tabNames[i]; var b = new Button { Content = t }; b.SetResourceReference(StyleProperty, "Tab");
+                b.Click += delegate { tab = t; scroller.ScrollToTop(); Arrange(); };
+                tabRow.ColumnDefinitions.Add(new ColumnDefinition()); Grid.SetColumn(b, i); tabRow.Children.Add(b); tabs[t] = b;
+            }
+            tabRow.SetResourceReference(Panel.BackgroundProperty, "Side");
+            main = new DockPanel();
+            foreach (var top in new[] { bar, stage, tabRow }) { DockPanel.SetDock(top, Dock.Top); main.Children.Add(top); }
+            main.Children.Add(scroller);
+            grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(main, 1); grid.Children.Add(sideBorder); grid.Children.Add(main);
+            var all = new DockPanel(); DockPanel.SetDock(noticeBar, Dock.Top); all.Children.Add(noticeBar); all.Children.Add(grid);
+            Content = all;
+            if (settings.FullSize != null && settings.FullSize.Length == 2) fullSize = new Size(settings.FullSize[0], settings.FullSize[1]);
+            if (settings.CompactSize != null && settings.CompactSize.Length == 2) compactSize = new Size(settings.CompactSize[0], settings.CompactSize[1]);
+            SetCompact(settings.Compact); browsing = true; Arrange();
+            SizeChanged += delegate { Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded); };   // after the page has its new width
+            Closing += delegate { NoteSize(); if (KeepSizes) Try(settings.Save); };
+
+            nav.SelectionChanged += delegate
+            {
+                var item = nav.SelectedItem as ListBoxItem;
+                if (!filling && item != null && item.Tag != null) Try(delegate { Show((string)item.Tag); foreach (var c in categories) c(); });
+            };
+            fast.Tick += delegate { if (onFast != null) Try(onFast); };
+            slow.Tick += delegate { Try(SlowTick); };
+            saveSoon.Tick += delegate { saveSoon.Stop(); Try(settings.Save); };
+            rescan.Tick += delegate { rescan.Stop(); Try(delegate { Scan(); }); };
+            SourceInitialized += delegate
+            {
+                ((HwndSource)PresentationSource.FromVisual(this)).AddHook(OnMessage);
+                if (settings.MuteShortcut && !SetShortcut(true)) Say("Ctrl+Alt+M is already used by another app, so the mute shortcut is off.");
+            };
+            StateChanged += delegate { fast.IsEnabled = WindowState != WindowState.Minimized; };
+            Closed += delegate { if (saveSoon.IsEnabled) Try(settings.Save); Leave(); DropAside(); if (pipe != null) pipe.Dispose(); SetShortcut(false); };
+            if (problem != null) Say(problem);
+            Try(delegate { CameraSetup.Refresh(); if (CameraSetup.IsOn) pipe = FramePipe.Create(); });
+            // Wait for Loaded: background results only return to this thread once the app is running.
+            Loaded += delegate { Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
+            updates.Tick += delegate { if (KeepSizes && settings.AutoUpdate) CheckForUpdate(false, null); };
+            updates.Start();
+            if (Application.Current != null) Application.Current.SessionEnding += delegate { leaving = true; };
+            // An update that was waiting goes in as the window closes.
+            Closed += delegate { if (ready != null && settings.AutoUpdate && !leaving && settings.UpdateTried != ready.Version.ToString()) StartUpdate(false); };
+        }
+
+        // ---- small helpers
+
+        void Say(string message, Action undoWith = null, string button = "Undo")
+        {
+            notice.Text = message; noticeBar.Visibility = Visibility.Visible; undoing = undoWith;
+            undo.Content = button; undo.Visibility = undoWith != null ? Visibility.Visible : Visibility.Collapsed;
+            noticeBar.SetResourceReference(Border.BorderBrushProperty, undoWith != null ? "Accent" : "Alert");
+        }
+
+        // ---- updates
+
+        readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
+        Update ready; bool checking, leaving;
+
+        // Installs at once if the app was only just opened or is minimized. Otherwise it asks, and never while the camera is on.
+        async void CheckForUpdate(bool opening, Action<string> tell)
+        {
+            if (checking || leaving) return;
+            if (!Update.Possible) { if (tell != null) tell("Updates only work once Deskside is installed."); return; }
+            checking = true; if (tell != null) tell("Checking...");
+            string result = null; bool isNew = false;
+            try
+            {
+                var found = await Task.Run(() => Update.Fetch());
+                if (found != null) { isNew = ready == null || ready.Version != found.Version; ready = found; }
+                result = ready == null ? "You have the newest version." : "Version " + ready.Version + " is ready to install.";
+            }
+            catch (Exception e)
+            {
+                // Being offline is normal, so this only shows when someone asked.
+                var web = e as System.Net.WebException; var answer = web == null ? null : web.Response as System.Net.HttpWebResponse;
+                result = answer != null && answer.StatusCode == System.Net.HttpStatusCode.NotFound ? "There are no updates yet." : "Couldn't check for updates: " + e.Message.TrimEnd('.') + ".";
+            }
+            checking = false; if (tell != null) tell(result);
+            if (ready == null || leaving) return;
+            bool tried = settings.UpdateTried == ready.Version.ToString();   // it didn't take last time, so don't go round in circles
+            if (settings.AutoUpdate && !tried && live == null && (opening || WindowState == WindowState.Minimized)) { StartUpdate(true); return; }
+            if (isNew || tell != null) Say(tried ? "Deskside " + ready.Version + " didn't install by itself." : "Deskside " + ready.Version + " is ready." + (settings.AutoUpdate ? " It installs when you close Deskside, or right now." : ""), delegate { StartUpdate(true); }, "Update now");
+        }
+
+        void StartUpdate(bool reopen)
+        {
+            if (leaving) return;
+            settings.UpdateTried = ready.Version.ToString(); Try(settings.Save);
+            try { ready.Install(reopen, WindowState == WindowState.Minimized); }
+            catch (System.ComponentModel.Win32Exception e) { Say("The update couldn't start: " + e.Message); return; }
+            leaving = true; if (reopen) Close();
+        }
+
+        // ---- compact mode
+
+        // Only moves things around, so a running camera keeps going.
+        internal void SetCompact(bool on)
+        {
+            if (IsLoaded) NoteSize();
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            compact = on; browsing = false; sizeButton.Content = on ? "Full size" : "Compact mode";
+            MinWidth = on ? 380 : 640; var size = on ? compactSize : fullSize;
+            Width = Math.Max(MinWidth, Math.Min(size.Width, SystemParameters.VirtualScreenWidth)); Height = Math.Max(MinHeight, Math.Min(size.Height, SystemParameters.VirtualScreenHeight));
+            if (IsLoaded)
+            {
+                // Growing back near an edge mustn't push the window off the screen.
+                double right = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
+                if (Left + Width > right) Left = Math.Max(SystemParameters.VirtualScreenLeft, right - Width);
+                FillNav();
+            }
+            Arrange();
+        }
+
+        // Each mode keeps its own size.
+        void NoteSize()
+        {
+            var size = WindowState == WindowState.Normal ? new Size(ActualWidth, ActualHeight) : RestoreBounds.Size; if (size.IsEmpty || size.Width < 1) return;
+            if (compact) compactSize = size; else fullSize = size;
+            settings.FullSize = new[] { fullSize.Width, fullSize.Height }; settings.CompactSize = new[] { compactSize.Width, compactSize.Height };
+        }
+
+        // The picture grows and shrinks with the window, but always leaves room for the settings.
+        void FitPicture()
+        {
+            var card = page.Children.OfType<Border>().FirstOrDefault(c => "Video".Equals(c.Tag)); if (card == null && pinned == null) return;
+            var stand = pinned ?? ((Panel)card.Child).Children.OfType<UserControl>().FirstOrDefault(); if (stand == null) return;
+            double wide = pinned != null ? main.ActualWidth : Math.Min(page.MaxWidth, scroller.ViewportWidth - page.Margin.Left - page.Margin.Right) - 42;
+            if (wide < 100) return;
+            ((Border)stand.Content).Height = Math.Max(150, Math.Min(wide * 9 / 16, ActualHeight * (pinned != null ? 0.42 : 0.6)));
+        }
+
+        void Arrange()
+        {
+            Dispatcher.BeginInvoke((Action)FitPicture, DispatcherPriority.Loaded);   // once the new layout has its sizes
+            var one = new GridLength(1, GridUnitType.Star); var none = new GridLength(0); var a = grid.ColumnDefinitions[0]; var b = grid.ColumnDefinitions[1];
+            a.MinWidth = compact ? 0 : 210; a.MaxWidth = compact ? double.PositiveInfinity : 290;
+            a.Width = !compact ? new GridLength(3, GridUnitType.Star) : browsing ? one : none; b.Width = !compact ? new GridLength(8, GridUnitType.Star) : browsing ? none : one;
+            sideBorder.Visibility = !compact || browsing ? Visibility.Visible : Visibility.Collapsed; main.Visibility = !compact || !browsing ? Visibility.Visible : Visibility.Collapsed;
+
+            bool cam = selected != null && selected.StartsWith("cam:"), split = compact && cam;
+            bar.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            stage.Visibility = tabRow.Visibility = split ? Visibility.Visible : Visibility.Collapsed; resetHere.Visibility = cam ? Visibility.Visible : Visibility.Collapsed;
+            page.Margin = compact ? new Thickness(12, 12, 12, 16) : new Thickness(36, 30, 36, 36);
+            if (split) Pin(); else Unpin();
+            foreach (var each in page.Children.Cast<FrameworkElement>())
+            {
+                string tag = each.Tag as string; var card = each as Border;
+                if (tag == "Title") barTitle.Text = ((TextBlock)each).Text;
+                bool show = !compact || (tag != "Title" && (!cam || tag == tab));
+                each.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (card == null) continue;
+                card.Padding = compact ? new Thickness(14, 12, 14, 12) : new Thickness(20, 16, 20, 16);
+                foreach (var part in ((Panel)card.Child).Children.OfType<FrameworkElement>())
+                    if ("full".Equals(part.Tag) || "compact".Equals(part.Tag)) part.Visibility = "compact".Equals(part.Tag) == compact ? Visibility.Visible : Visibility.Collapsed;
+            }
+            foreach (var t in tabs) { t.Value.Tag = t.Key == tab ? "on" : null; AutomationProperties.SetName(t.Value, t.Key + (t.Key == tab ? " tab, selected" : " tab")); }
+        }
+
+        // The picture normally sits in its card. In compact mode it moves above the tabs, so it stays in view while you scroll.
+        void Pin()
+        {
+            if (pinned != null) return;
+            foreach (var card in page.Children.OfType<Border>())
+            {
+                var home = (StackPanel)card.Child; var stand = home.Children.OfType<UserControl>().FirstOrDefault(); if (stand == null) continue;
+                pinnedHome = home; pinned = stand; home.Children.Remove(stand); stage.Children.Insert(0, stand);
+                var frame = (Border)stand.Content; frame.Margin = new Thickness(0); frame.CornerRadius = new CornerRadius(0);
+                return;
+            }
+        }
+
+        void Unpin()
+        {
+            if (pinned == null) return;
+            stage.Children.Remove(pinned); pinnedHome.Children.Insert(1, pinned);
+            var frame = (Border)pinned.Content; frame.Margin = new Thickness(0, 0, 0, 12); frame.CornerRadius = new CornerRadius(8);
+            pinned = null; pinnedHome = null;
+        }
+
+        void Try(Action work)
+        {
+            try { work(); }
+            catch (COMException e)
+            {
+                Say("Windows couldn't reach that device. It may have been unplugged or be in use by another app. (" + e.Message.Trim() + ")");
+                onFast = onSlow = null;
+                rescan.Start();
+            }
+            catch (IOException e) { Say("Couldn't save your settings: " + e.Message); }
+            catch (UnauthorizedAccessException e) { Say("Windows blocked that: " + e.Message); }
+        }
+
+        static TextBlock Text(string text, string style)
+        {
+            var t = new TextBlock { Text = text };
+            if (style != null) t.SetResourceReference(StyleProperty, style);
+            return t;
+        }
+
+        static Button Button(string text, bool primary, Action click)
+        {
+            var b = new Button { Content = text, Margin = new Thickness(0, 0, 8, 8) };
+            if (primary) b.SetResourceReference(StyleProperty, "Primary");
+            b.Click += delegate { click(); };
+            return b;
+        }
+
+        StackPanel Card(string heading, string hint)
+        {
+            var inside = new StackPanel();
+            if (heading != null) { var h = Text(heading, "Section"); h.Margin = new Thickness(0, 0, 0, hint == null ? 10 : 2); inside.Children.Add(h); }
+            if (hint != null) { var q = Text(hint, "Quiet"); q.Margin = new Thickness(0, 0, 0, 12); inside.Children.Add(q); }
+            var card = new Border { Child = inside, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(20, 16, 20, 16), Margin = new Thickness(0, 0, 0, 14) };
+            card.SetResourceReference(Border.BackgroundProperty, "Panel"); card.SetResourceReference(Border.BorderBrushProperty, "Line");
+            card.Tag = section; page.Children.Add(card);
+            return inside;
+        }
+
+        void Header(string title, string sub)
+        {
+            var t = Text(title, "Title"); t.Tag = "Title"; page.Children.Add(t);
+            var s = Text(sub, "Quiet"); s.Margin = new Thickness(0, 2, 0, 20); page.Children.Add(s);
+        }
+
+        // label | slider | value | auto switch
+        static Grid Row(string label, Slider slider, TextBlock value, CheckBox auto)
+        {
+            var g = new Grid { Margin = new Thickness(0, 3, 0, 3), MinHeight = 30 };
+            foreach (double w in new double[] { 124, 0, 58, 92 }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = w == 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(w) });
+            var l = Text(label, null); l.VerticalAlignment = VerticalAlignment.Center;
+            slider.VerticalAlignment = VerticalAlignment.Center; AutomationProperties.SetName(slider, label);
+            value.VerticalAlignment = VerticalAlignment.Center; value.TextAlignment = TextAlignment.Right; value.Margin = new Thickness(0, 0, 14, 0);
+            Grid.SetColumn(slider, 1); Grid.SetColumn(value, 2);
+            g.Children.Add(l); g.Children.Add(slider); g.Children.Add(value);
+            if (auto != null) { auto.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(auto, 3); g.Children.Add(auto); AutomationProperties.SetName(auto, label + " automatic"); }
+            // In a narrow window the slider gets a full line of its own.
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.SizeChanged += delegate(object o, SizeChangedEventArgs e)
+            {
+                bool tight = e.NewSize.Width < 440;
+                Grid.SetRow(slider, tight ? 1 : 0); Grid.SetColumn(slider, tight ? 0 : 1); Grid.SetColumnSpan(slider, tight ? 4 : 1);
+            };
+            return g;
+        }
+
+        // ---- finding devices
+
+        void Scan()
+        {
+            // Reuse camera objects that are still present, so an open preview survives a rescan.
+            var old = cameras;
+            cameras = Cameras.List().Select(c => old.FirstOrDefault(o => o.Id == c.Id) ?? c).ToList();
+            if (aside != null && !cameras.Any(c => "cam:" + c.Id == aside.Id)) DropAside();
+            foreach (var gone in old.Except(cameras).ToList()) if ("cam:" + gone.Id != selected) gone.Close();
+            audio.ForEach(a => a.StopListening());
+            audio = Audio.List();
+            audioSignature = Audio.Signature();
+            FillNav();
+            LoadInputs();
+        }
+
+        async void LoadInputs()
+        {
+            if (inputsLoading) return;
+            inputsLoading = true;
+            try
+            {
+                var list = await Task.Run(() => InputDevices.List());
+                bool changed = !list.Select(i => i.Id + i.Name + i.BatteryText).SequenceEqual(inputs.Select(i => i.Id + i.Name + i.BatteryText));
+                inputs = list;
+                if (changed) Try(FillNav);
+            }
+            catch (Exception e) { Say("Couldn't read mice and keyboards: " + e.Message); }
+            finally { inputsLoading = false; }
+        }
+
+        void FillNav()
+        {
+            filling = true;
+            nav.Items.Clear(); navStatus.Clear(); categories.Clear();
+            Group("Cameras", cameras.Count, "No webcam found", delegate { foreach (var c in cameras) Item("cam:" + c.Id, c.Name, "Connected", "\uE8B8"); });
+            Group("Microphones", audio.Count(a => a.IsMic), "No microphone found", delegate { foreach (var a in audio.Where(a => a.IsMic)) Item("aud:" + a.Id, a.Name, AudioStatus(a), "\uE720"); });
+            Group("Speakers and headphones", audio.Count(a => !a.IsMic), "Nothing to play sound", delegate { foreach (var a in audio.Where(a => !a.IsMic)) Item("aud:" + a.Id, a.Name, AudioStatus(a), "\uE767"); });
+            if (inputs.Count > 0) Group("Mice and keyboards", inputs.Count, null, delegate { foreach (var i in inputs) Item("inp:" + i.Id, i.Name, i.BatteryText ?? i.Connection, "\uE962"); });
+            Item("settings", "Settings", settings.MuteShortcut ? "Mute shortcut on" : "Mute shortcut off", "\uE713");
+            ((ListBoxItem)nav.Items[nav.Items.Count - 1]).Margin = new Thickness(0, 12, 0, 0);
+
+            var items = nav.Items.Cast<ListBoxItem>().Where(i => i.Tag != null).ToList();
+            var pick = items.FirstOrDefault(i => (string)i.Tag == selected) ?? items[0];
+            nav.SelectedItem = pick;
+            filling = false;
+            Show((string)pick.Tag); foreach (var c in categories) c();
+        }
+
+        // A category that opens and closes. Which ones are closed is remembered.
+        void Group(string text, int count, string empty, Action fill)
+        {
+            var b = new Button { Content = text + "  (" + count + ")" }; b.SetResourceReference(StyleProperty, "Category");
+            var holder = new ListBoxItem { Content = b, Focusable = false }; holder.SetResourceReference(StyleProperty, "Bare"); nav.Items.Add(holder);
+            int first = nav.Items.Count; fill(); if (count == 0) Empty(empty);
+            var inside = nav.Items.Cast<ListBoxItem>().Skip(first).ToList();
+            Action show = delegate
+            {
+                bool open = !settings.Closed.Contains(text), here = inside.Any(i => (string)i.Tag == selected);
+                foreach (var i in inside) i.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                b.Tag = open ? "open" : here ? "closed around the page" : "closed";
+                AutomationProperties.SetName(b, text + ", " + count + (count == 1 ? " device" : " devices") + (open ? ", open" : ", closed"));
+            };
+            b.Click += delegate { if (!settings.Closed.Remove(text)) settings.Closed.Add(text); Try(settings.Save); show(); };
+            show(); categories.Add(show);
+        }
+        void Empty(string text) { var t = Text(text, "Quiet"); t.FontStyle = FontStyles.Italic; nav.Items.Add(new ListBoxItem { Content = t, IsEnabled = false, Focusable = false }); }
+
+        void Item(string id, string name, string status, string icon)
+        {
+            var p = new StackPanel();
+            var n = Text(name, null); n.TextWrapping = TextWrapping.NoWrap; n.TextTrimming = TextTrimming.CharacterEllipsis;
+            var s = Text(status, "Quiet"); s.FontSize = 12; s.TextWrapping = TextWrapping.NoWrap; s.TextTrimming = TextTrimming.CharacterEllipsis;
+            p.Children.Add(n); p.Children.Add(s); navStatus[id] = s;
+            if (id.StartsWith("cam:")) s.SetResourceReference(TextBlock.ForegroundProperty, "Good");
+            var item = new ListBoxItem { Content = p, Tag = id, ToolTip = name };
+            if (compact)
+            {
+                var g = Text(icon, "Quiet"); g.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); g.FontSize = 22; g.Width = 38; g.VerticalAlignment = VerticalAlignment.Center;
+                item.Content = null; var d = new DockPanel(); d.Children.Add(g); d.Children.Add(p); item.Content = d; item.SetResourceReference(StyleProperty, "Tile");
+            }
+            item.PreviewMouseLeftButtonUp += delegate { OpenPage(); };
+            item.KeyDown += delegate(object o, Input.KeyEventArgs e) { if (e.Key == Input.Key.Enter) { e.Handled = true; OpenPage(); } };
+            AutomationProperties.SetName(item, name + ", " + status);
+            nav.Items.Add(item);
+        }
+
+        void OpenPage() { if (!compact) return; browsing = false; Arrange(); back.Focus(); }
+
+        static string AudioStatus(AudioDevice a) { return (a.Muted ? "Muted" : a.Volume + "%") + (a.IsDefault ? ", in use" : ""); }
+
+        void SlowTick()
+        {
+            if (Audio.Signature() != audioSignature) { Scan(); return; }
+            foreach (var a in audio) { TextBlock t; if (navStatus.TryGetValue("aud:" + a.Id, out t)) t.Text = AudioStatus(a); }
+            if (onSlow != null) onSlow();
+        }
+
+        // ---- pages
+
+        void DropAside() { var a = aside; aside = null; if (a != null) a.Leave(); }
+
+        void Leave() { if (onLeave != null) onLeave(); onLeave = onFast = onSlow = null; }
+
+        public void Show(string id)
+        {
+            // A rescan re-selects the same camera; leave its page and preview alone.
+            if (id == selected && id.StartsWith("cam:") && page.Children.Count > 0 && cameras.Any(c => "cam:" + c.Id == id && c.Controls.Count > 0)) return;
+            Unpin(); section = null;
+            if (undoing != null && "Undo".Equals(undo.Content)) { undoing = null; noticeBar.Visibility = Visibility.Collapsed; }
+            if (live != null && liveId == selected && page.Children.Count > 0)
+            {
+                aside = new Aside { Id = selected, Parts = page.Children.Cast<UIElement>().ToList(), Slow = onSlow, Leave = onLeave };
+                onLeave = onFast = onSlow = null;
+            }
+            else Leave();
+            if (id != selected) scroller.ScrollToTop();
+            if (aside != null && aside.Id == id)
+            {
+                selected = id; page.Children.Clear();
+                foreach (var part in aside.Parts) page.Children.Add(part);
+                onSlow = aside.Slow; onLeave = aside.Leave; aside = null; Arrange();
+                return;
+            }
+            selected = id; page.Children.Clear();
+            var cam = cameras.FirstOrDefault(c => "cam:" + c.Id == id);
+            var aud = audio.FirstOrDefault(a => "aud:" + a.Id == id);
+            var inp = inputs.FirstOrDefault(i => "inp:" + i.Id == id);
+            if (cam != null) CameraPage(cam); else if (aud != null) AudioPage(aud); else if (inp != null) InputPage(inp); else SettingsPage();
+            Arrange();
+        }
+
+        void CameraPage(Camera cam)
+        {
+            Header(cam.Name, "Lens and picture settings apply in every app that uses this camera.");
+            cam.Open();
+            var refreshers = new List<Action>();
+            Action refresh = delegate { foreach (var r in refreshers) r(); };
+
+            var resets = new List<Func<Action>>();   // each resets its part and returns what undoes it
+            page.Children.Add(Button("Reset to default settings", false, delegate { ResetCamera(cam, resets, refresh); }));
+            ((Button)page.Children[page.Children.Count - 1]).HorizontalAlignment = HorizontalAlignment.Left; ((Button)page.Children[page.Children.Count - 1]).Margin = new Thickness(0, -8, 0, 18);
+            Action stop = PreviewCards(cam, resets);
+            section = "Adjustments";
+
+            if (cam.Controls.Count == 0) Card("No adjustable settings", "This camera doesn't let Windows change its picture.");
+
+            foreach (var group in cam.Controls.GroupBy(c => c.Group))
+            {
+                var card = Card(group.Key, group.Key == "Framing" ? "These move the webcam itself, for every app. Most webcams only pan and tilt once you zoom in." : null);
+                foreach (var each in group)
+                {
+                    var c = each; bool loading = false;
+                    if (c.Choices != null) { card.Children.Add(ChoiceRow(c, refreshers)); continue; }
+                    var s = new Slider { Minimum = c.Min, Maximum = c.Max, SmallChange = c.Step, LargeChange = Math.Max(c.Step, (c.Max - c.Min) / 10) };
+                    var shown = Text("", "Quiet");
+                    var auto = c.CanAuto && c.CanManual ? new CheckBox { Content = "Auto" } : null;
+                    Action read = delegate
+                    {
+                        int v; bool a;
+                        loading = true;
+                        if (c.Read(out v, out a)) { s.Value = v; shown.Text = Percent(c, v); s.IsEnabled = c.CanManual && !a; if (auto != null) auto.IsChecked = a; }
+                        else { s.IsEnabled = false; shown.Text = "n/a"; }
+                        loading = false;
+                    };
+                    s.ValueChanged += delegate
+                    {
+                        if (loading) return;
+                        shown.Text = Percent(c, (int)s.Value);
+                        if (!c.Write((int)Math.Round(s.Value), false)) { Say(c.Label + " wasn't accepted by the camera."); read(); }
+                    };
+                    if (auto != null) auto.Click += delegate
+                    {
+                        if (!c.Write((int)Math.Round(s.Value), auto.IsChecked == true)) Say(c.Label + " wasn't accepted by the camera.");
+                        read();
+                    };
+                    read(); refreshers.Add(read);
+                    card.Children.Add(Row(c.Label, s, shown, auto));
+                }
+            }
+            if (cam.Controls.Count > 0) LooksCard(cam, refresh);
+            onSlow = delegate { if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed) refresh(); };
+            onLeave = delegate { stop(); cam.Close(); };
+        }
+
+        // A setting with named options: a switch for off and on, otherwise a button for each.
+        UIElement ChoiceRow(CameraControl c, List<Action> refreshers)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), MinHeight = 30 }; int now = -1; Action read = null;
+            Action<int> set = delegate(int v) { if (!c.Write(v, false)) Say(c.Label + " wasn't accepted by the camera."); now = -1; read(); };
+            if (c.Choices.Length == 2)
+            {
+                var on = new CheckBox { Content = c.Label }; row.Children.Add(on); on.Click += delegate { set(on.IsChecked == true ? 1 : 0); };
+                read = delegate { int v; bool a; on.IsEnabled = c.Read(out v, out a); on.IsChecked = on.IsEnabled && v == 1; };
+            }
+            else
+            {
+                var options = new WrapPanel(); DockPanel.SetDock(options, Dock.Right); row.Children.Add(options);
+                var l = Text(c.Label, null); l.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(l);
+                read = delegate
+                {
+                    int v; bool a; if (!c.Read(out v, out a) || v == now) return;
+                    now = v; options.Children.Clear();
+                    for (int i = c.Min; i <= c.Max; i++)
+                    {
+                        int value = i; var b = Button(c.Choices[i], i == v, delegate { set(value); }); b.Margin = new Thickness(6, 0, 0, 0); b.Padding = new Thickness(11, 6, 11, 6);
+                        AutomationProperties.SetName(b, c.Label + " " + c.Choices[i] + (i == v ? ", selected" : "")); options.Children.Add(b);
+                    }
+                };
+            }
+            read(); refreshers.Add(read);
+            return row;
+        }
+
+        void ResetCamera(Camera cam, List<Func<Action>> resets, Action refresh)
+        {
+            var before = cam.Snapshot(); var refused = new List<string>();
+            foreach (var c in cam.Controls) if (!c.Reset()) refused.Add(c.Label);
+            var undos = resets.Select(r => r()).ToList(); refresh();
+            Say((refused.Count == 0 ? "This camera is back to its default settings." : "Reset, but the camera didn't accept: " + string.Join(", ", refused) + ".") + " Saved filters and looks are still here.",
+                delegate { ApplyLook(cam, before); foreach (var u in undos) u(); refresh(); });
+        }
+
+        // Preview, filters and the pop-out window. Returns what turns the camera off.
+        Action PreviewCards(Camera cam, List<Func<Action>> resets)
+        {
+            section = "Video";
+            var view = Card("Preview", null);
+            var picture = new Image { Stretch = Stretch.Uniform }; AutomationProperties.SetName(picture, "Camera preview");
+            const string offText = "Click here to start the preview";
+            var off = new Button { Content = offText }; off.SetResourceReference(StyleProperty, "Start");
+            var frame = new Border { Height = 340, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 12), Child = off };
+            frame.SetResourceReference(Border.BackgroundProperty, "Ground"); frame.SetResourceReference(Border.BorderBrushProperty, "Line");
+            // Holds the focus for the arrow keys; unlike a plain border, screen readers can see it.
+            var stand = new UserControl { Content = frame, Focusable = false }; stand.SetResourceReference(FocusVisualStyleProperty, "Focus"); view.Children.Add(stand);
+
+            Filter filter; if (!settings.Using.TryGetValue(cam.Id, out filter)) filter = new Filter();
+            Framing framing; framing = settings.Framings.TryGetValue(cam.Id, out framing) && framing != null ? framing.Checked() : new Framing();
+            var modes = cam.Modes(); VideoMode quality; settings.Quality.TryGetValue(cam.Id, out quality);
+            var usual = modes.OrderBy(m => Math.Abs(m.Height - 720) * 100 + Math.Abs(m.Fps - 30)).FirstOrDefault(); Action<VideoMode> pick = null;
+            if (!modes.Any(m => m.Same(quality))) quality = usual;
+            CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null;
+            var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); view.Children.Add(status);
+            Action<bool> track = null;
+            int counted = 0, slowFor = 0; var meter = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; var since = new System.Diagnostics.Stopwatch();
+            meter.Tick += delegate
+            {
+                int now = preview.Count, fps = (int)Math.Round((now - counted) / since.Elapsed.TotalSeconds); counted = now; since.Restart();
+                slowFor = quality != null && fps < quality.Fps * 0.8 ? slowFor + 1 : 0;
+                if (preview.Finder != null && preview.Finder.Problem != null) { Say(preview.Finder.Problem); track(false); }
+                status.Text = preview.Width + " \u00D7 " + preview.Height + ", " + fps + " frames a second"
+                    + (preview.Finder != null && (preview.Finder.Latest == null || preview.Shown.Zoom < 1.05) ? ". Looking for a face" : "")
+                    + (slowFor > 4 ? ". That's fewer than you picked. Webcams often slow down in dim light, so try more light, or turn off Auto next to Exposure." : "");
+            };
+
+            // Moving around the picture: drag it, zoom with the slider or the wheel, or use the keyboard.
+            var zoom = new Slider { Minimum = 100, Maximum = Framing.MaxZoom * 100, SmallChange = 5, LargeChange = 25 }; var zoomed = Text("", "Quiet"); bool zooming = false;
+            Button whole = null;
+            Action showZoom = delegate { zooming = true; zoom.Value = framing.Zoom * 100; zoomed.Text = Math.Round(framing.Zoom * 100) + "%"; whole.IsEnabled = !framing.IsWhole(); zooming = false; };
+            Action<Framing> move = delegate(Framing f)
+            {
+                framing = f; if (preview != null) preview.Framing = f;
+                settings.Framings[cam.Id] = f; saveSoon.Stop(); saveSoon.Start(); showZoom();
+            };
+            Action<Image, bool> grab = delegate(Image image, bool wheelAlone)
+            {
+                bool held = false, moved = false; Point from = new Point(); Framing began = null;
+                image.Cursor = Input.Cursors.SizeAll;
+                image.MouseLeftButtonDown += delegate(object o, Input.MouseButtonEventArgs e)
+                {
+                    e.Handled = true; if (image == picture) stand.Focus();
+                    if (e.ClickCount == 2) { track(false); move(new Framing()); return; }
+                    from = e.GetPosition(image); began = null; moved = false; held = image.CaptureMouse();
+                };
+                image.MouseMove += delegate(object o, Input.MouseEventArgs e)
+                {
+                    if (!held) return;
+                    var by = e.GetPosition(image) - from; if (!moved && by.Length < 4) return;
+                    if (!moved) { track(false); began = framing; }   // taking hold of the picture takes over from face tracking
+                    moved = true; move(began.Drag(by.X / image.ActualWidth, by.Y / image.ActualHeight));
+                };
+                image.MouseLeftButtonUp += delegate { image.ReleaseMouseCapture(); };
+                image.LostMouseCapture += delegate { held = false; };
+                image.MouseWheel += delegate(object o, Input.MouseWheelEventArgs e)
+                {
+                    // On the page, the wheel alone keeps scrolling the page.
+                    if (!wheelAlone && (Input.Keyboard.Modifiers & Input.ModifierKeys.Control) == 0) return;
+                    var at = e.GetPosition(image); e.Handled = true;
+                    move(framing.ZoomTo(framing.Zoom * Math.Pow(1.1, e.Delta / 120.0), at.X / image.ActualWidth, at.Y / image.ActualHeight));
+                };
+            };
+            grab(picture, false);
+            AutomationProperties.SetName(stand, "Camera picture. Arrow keys move it, plus and minus zoom.");
+            stand.KeyDown += delegate(object o, Input.KeyEventArgs e)
+            {
+                e.Handled = true;
+                if (e.Key == Input.Key.Left || e.Key == Input.Key.Right || e.Key == Input.Key.Up || e.Key == Input.Key.Down) track(false);
+                if (e.Key == Input.Key.Left) move(framing.Drag(0.05, 0));
+                else if (e.Key == Input.Key.Right) move(framing.Drag(-0.05, 0));
+                else if (e.Key == Input.Key.Up) move(framing.Drag(0, 0.05));
+                else if (e.Key == Input.Key.Down) move(framing.Drag(0, -0.05));
+                else if (e.Key == Input.Key.Add || e.Key == Input.Key.OemPlus) move(framing.ZoomTo(framing.Zoom * 1.1));
+                else if (e.Key == Input.Key.Subtract || e.Key == Input.Key.OemMinus) move(framing.ZoomTo(framing.Zoom / 1.1));
+                else e.Handled = false;
+            };
+            whole = Button("Show the whole picture", false, delegate { track(false); move(new Framing()); });
+            zoom.ValueChanged += delegate { if (!zooming) move(framing.ZoomTo(zoom.Value / 100)); };
+            showZoom();
+
+            var follow = new CheckBox { Content = "Follow my face", IsChecked = settings.FollowFace, Margin = new Thickness(0, 6, 0, 6) };
+            track = delegate(bool on)
+            {
+                follow.IsChecked = on;
+                if (settings.FollowFace != on) { settings.FollowFace = on; saveSoon.Stop(); saveSoon.Start(); }
+                // Following needs room to move, and stopping leaves the picture where it is.
+                if (on && framing.Zoom < 1.2) move(framing.ZoomTo(1.7));
+                if (preview == null) return;
+                if (!on && preview.Finder != null) move(preview.Shown);
+                preview.Follow(on);
+            };
+            follow.Click += delegate { track(follow.IsChecked == true); };
+
+            Button toggle = null, photo = null, pop = null; var bursts = new List<Button>();
+            Action<bool> ready = delegate(bool yes) { photo.IsEnabled = pop.IsEnabled = yes; foreach (var b in bursts) b.IsEnabled = yes; stand.Focusable = stand.IsTabStop = yes; };
+            Action halt = delegate { meter.Stop(); status.Text = ""; if (preview != null) preview.Dispose(); preview = null; };
+            Action stop = delegate
+            {
+                meter.Stop(); status.Text = "";
+                if (preview != null) { preview.Dispose(); if (live == preview) { live = null; EffectKeys(false); if (pipe != null) pipe.Clear(); } }
+                preview = null; bitmap = null; picture.Source = null; frame.Child = off; off.Content = offText;
+                toggle.Content = "Turn on preview"; ready(false);
+                if (popout != null) { var w = popout; popout = null; w.Close(); }
+            };
+            Action start = delegate
+            {
+                DropAside();   // one camera at a time
+                try
+                {
+                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing };
+                    preview = p; p.Effects.On = settings.Effects.ToArray();
+                    var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
+                    var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
+                    p.FrameReady = delegate(byte[] pixels)
+                    {
+                        // Skip a frame rather than queue up if the window is still drawing the last one.
+                        if (System.Threading.Interlocked.Exchange(ref busy, 1) == 1) return;
+                        Buffer.BlockCopy(pixels, 0, shown, 0, shown.Length);
+                        Dispatcher.BeginInvoke((Action)delegate { b.WritePixels(new Int32Rect(0, 0, p.Width, p.Height), shown, p.Width * 4, 0); System.Threading.Interlocked.Exchange(ref busy, 0); });
+                    };
+                    picture.Source = b; frame.Child = picture; if (popped != null) popped.Source = b;
+                    if (settings.FollowFace) track(true);
+                    p.Run(); counted = 0; slowFor = 0; since.Restart(); meter.Start(); toggle.Content = "Turn off preview"; ready(true);
+                    live = p; liveId = "cam:" + cam.Id; EffectKeys(settings.EffectShortcuts);
+                }
+                catch (COMException) { stop(); off.Content = "No preview available. Another app is probably using this webcam. Click to try again."; Say("The preview couldn't start. Another app is probably using this camera. Close it and try again."); }
+            };
+            Action flip = delegate { if (preview != null) stop(); else start(); };
+            stand.Tag = flip; off.Click += delegate { flip(); }; toggle = Button("Turn on preview", true, flip);
+            photo = Button("Save a photo", false, delegate
+            {
+                var still = BitmapFrame.Create(bitmap.Clone());
+                var ask = new Microsoft.Win32.SaveFileDialog { Filter = "PNG picture|*.png", FileName = "Photo " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") };
+                if (ask.ShowDialog(this) != true) return;
+                Try(delegate { var png = new PngBitmapEncoder(); png.Frames.Add(still); using (var f = File.Create(ask.FileName)) png.Save(f); });
+            });
+            pop = Button("Open in its own window", false, delegate
+            {
+                if (popout != null) { popout.Activate(); return; }
+                popout = new Window { Title = "Deskside camera", Width = 800, Height = 640, Background = Brushes.Black, Content = popped = new Image { Source = bitmap, Stretch = Stretch.Uniform } };
+                Look.Frame(popout); grab(popped, true);
+                popout.Closed += delegate { popout = null; popped = null; };
+                popout.Show();
+            });
+            var buttons = new WrapPanel(); buttons.Children.Add(toggle); buttons.Children.Add(pop); buttons.Children.Add(photo); view.Children.Add(buttons);
+
+            view.Children.Add(Row("Zoom in", zoom, zoomed, null));
+            view.Children.Add(Text("Drag the picture to move it. Hold Ctrl and scroll to zoom, or double-click to see it all again.", "Quiet"));
+            whole.Margin = new Thickness(0, 8, 0, 8); whole.HorizontalAlignment = HorizontalAlignment.Left; view.Children.Add(whole);
+
+            view.Children.Add(follow);
+            view.Children.Add(Text("Moves the zoomed-in picture to keep you in the middle, anywhere the webcam can see. Zoom sets how close it stays. Dragging the picture turns this off. Faces are found on this PC and nothing is saved.", "Quiet"));
+
+            var share = new CheckBox { Content = "Use in Discord and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 6) };
+            var how = Text("", "Quiet");
+            Action explain = delegate
+            {
+                how.Text = share.IsChecked == true
+                    ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. If it isn't listed, restart Discord. Keep Deskside open with the preview on during the call."
+                    : "Adds a camera called Deskside Camera that shows this picture with its filters and effects.";
+            };
+            share.Click += delegate
+            {
+                bool want = share.IsChecked == true;
+                Try(delegate
+                {
+                    if (want) { CameraSetup.TurnOn(); if (pipe == null) pipe = FramePipe.Create(); }
+                    else { if (preview != null) preview.Pipe = null; if (pipe != null) pipe.Clear(); CameraSetup.TurnOff(); }
+                });
+                share.IsChecked = CameraSetup.IsOn;
+                if (preview != null) preview.Pipe = share.IsChecked == true ? pipe : null;
+                explain();
+            };
+            explain(); view.Children.Add(share); view.Children.Add(how);
+
+            if (modes.Count > 0)
+            {
+                var q = Card("Quality", "What the webcam sends to Deskside. Discord and other apps pick their own size for the call, so others may see less than this.");
+                var sizes = new WrapPanel(); var rates = new WrapPanel(); Action show = null;
+                pick = delegate(VideoMode m)
+                {
+                    if (m.Same(quality)) return;
+                    quality = m; settings.Quality[cam.Id] = m; Try(settings.Save); show();
+                    if (preview != null) { halt(); start(); }   // the camera can only change this while stopped
+                };
+                show = delegate
+                {
+                    sizes.Children.Clear(); rates.Children.Clear();
+                    foreach (var each in modes.GroupBy(m => m.Height))
+                    {
+                        var here = each.ToList(); bool on = here[0].Height == quality.Height;
+                        var b = Button(here[0].Height + "p", on, delegate { pick(here.OrderBy(m => Math.Abs(m.Fps - quality.Fps)).First()); });
+                        b.ToolTip = here[0].Width + " \u00D7 " + here[0].Height; AutomationProperties.SetName(b, here[0].Height + "p" + (on ? ", selected" : "")); sizes.Children.Add(b);
+                    }
+                    foreach (var each in modes.Where(m => m.Height == quality.Height))
+                    {
+                        var m = each; bool on = m.Same(quality); var b = Button(m.Fps.ToString(), on, delegate { pick(m); });
+                        AutomationProperties.SetName(b, m.Fps + " frames a second" + (on ? ", selected" : "")); rates.Children.Add(b);
+                    }
+                };
+                show();
+                var h1 = Text("Resolution", null); h1.FontWeight = FontWeights.SemiBold; h1.Margin = new Thickness(0, 0, 0, 6);
+                var h2 = Text("Frames a second", null); h2.FontWeight = FontWeights.SemiBold; h2.Margin = new Thickness(0, 8, 0, 6);
+                q.Children.Add(h1); q.Children.Add(sizes); q.Children.Add(h2); q.Children.Add(rates);
+            }
+
+            section = "Effects";
+            var fx = Card("Special effects", "Tap one while your camera is on. It plays once over your picture.");
+            var once = new WrapPanel(); fx.Children.Add(once);
+            for (int i = 0; i < EffectEngine.Bursts.Length; i++)
+            {
+                string burst = EffectEngine.Bursts[i];
+                var b = Button(burst, false, delegate { if (preview != null) preview.Effects.Burst(burst); });
+                b.ToolTip = "Ctrl+Alt+" + (i + 1) + " when shortcuts are on"; bursts.Add(b); once.Children.Add(b);
+            }
+            var keys = new CheckBox { Content = "Use Ctrl+Alt+1 to 4 from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 2, 0, 14) };
+            keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); };
+            fx.Children.Add(keys);
+            var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(stay);
+            var lasting = new WrapPanel(); fx.Children.Add(lasting);
+            foreach (string each in EffectEngine.Lasting)
+            {
+                string name = each;
+                var c = new CheckBox { Content = name, IsChecked = settings.Effects.Contains(name), Width = 160, Margin = new Thickness(0, 4, 0, 4) };
+                c.Click += delegate
+                {
+                    settings.Effects.Remove(name); if (c.IsChecked == true) settings.Effects.Add(name);
+                    if (preview != null) preview.Effects.On = settings.Effects.ToArray();
+                    Try(settings.Save);
+                };
+                lasting.Children.Add(c);
+            }
+            ready(false);
+
+            section = "Filters";
+            var card = Card("Filters", "Filters show here, in the pop-out window and in Deskside Camera. An app that uses the webcam directly still gets the plain picture.");
+            var chips = new WrapPanel { Tag = "full" }; card.Children.Add(chips);
+            var rows = new StackPanel { Tag = "compact" }; card.Children.Add(rows);   // the same filters as a list
+            var sliders = new List<Action>(); Action fill = null;
+            Action<Filter> use = delegate(Filter f)
+            {
+                filter = f; if (preview != null) preview.Filter = f;
+                settings.Using[cam.Id] = f; saveSoon.Stop(); saveSoon.Start();
+            };
+            fill = delegate
+            {
+                chips.Children.Clear(); rows.Children.Clear();
+                foreach (var each in Filter.BuiltIn.Concat(settings.Filters.OrderBy(p => p.Key)))
+                {
+                    var f = each.Value; string name = each.Key; bool mine = settings.Filters.ContainsKey(name) && settings.Filters[name] == f, on = f.Same(filter);
+                    Action choose = delegate { use(f.Copy()); foreach (var s in sliders) s(); fill(); };
+                    var line = new DockPanel(); rows.Children.Add(line);
+                    if (mine)
+                    {
+                        var drop = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
+                        drop.Padding = new Thickness(9, 5, 9, 5); drop.Margin = new Thickness(6, 4, 0, 4); drop.ToolTip = "Delete " + name; AutomationProperties.SetName(drop, "Delete " + name); DockPanel.SetDock(drop, Dock.Right); line.Children.Add(drop);
+                    }
+                    var choice = new Button { Content = name, Tag = on ? "on" : null }; choice.SetResourceReference(StyleProperty, "Choice"); choice.Click += delegate { choose(); };
+                    AutomationProperties.SetName(choice, name + (on ? ", selected" : "")); line.Children.Add(choice);
+                    var chip = Button(name, on, choose);
+                    AutomationProperties.SetName(chip, name + (on ? ", selected" : ""));
+                    chips.Children.Add(chip);
+                    if (!mine) continue;
+                    chip.Margin = new Thickness(0, 0, 2, 8);
+                    var remove = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
+                    remove.Padding = new Thickness(9, 7, 9, 7); remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
+                    chips.Children.Add(remove);
+                }
+            };
+            fill();
+            var mirror = new CheckBox { Content = "Mirror the picture", IsChecked = settings.Mirror, Margin = new Thickness(0, 4, 0, 8) };
+            mirror.Click += delegate { settings.Mirror = mirror.IsChecked == true; if (preview != null) preview.Mirror = settings.Mirror; Try(settings.Save); };
+            card.Children.Add(mirror);
+
+            foreach (var group in Filter.All.GroupBy(x => x.Group))
+            {
+                var h = Text(group.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 2); card.Children.Add(h);
+                foreach (var each in group)
+                {
+                    var x = each; bool loading = false;
+                    var s = new Slider { Minimum = x.Min, Maximum = x.Max, SmallChange = 1, LargeChange = 10 }; var shown = Text("", "Quiet");
+                    Action read = delegate { loading = true; s.Value = filter.Get(x.Key); shown.Text = filter.Get(x.Key).ToString(); loading = false; };
+                    s.ValueChanged += delegate
+                    {
+                        if (loading) return;
+                        shown.Text = ((int)Math.Round(s.Value)).ToString();
+                        use(filter.With(x.Key, (int)Math.Round(s.Value))); fill();
+                    };
+                    read(); sliders.Add(read); card.Children.Add(Row(x.Label, s, shown, null));
+                }
+            }
+            var box = new TextBox { Width = 180, MaxLength = 40, Margin = new Thickness(0, 0, 8, 8) }; AutomationProperties.SetName(box, "Name for this filter");
+            var label = Text("Name", null); label.Margin = new Thickness(0, 7, 8, 0);
+            var row = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) }; row.Children.Add(label); row.Children.Add(box);
+            row.Children.Add(Button("Save as my filter", false, delegate
+            {
+                string name = box.Text.Trim();
+                if (name == "") { Say("Give the filter a name first."); box.Focus(); return; }
+                if (Filter.BuiltIn.Any(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase))) { Say(name + " is a built-in filter. Pick another name."); box.Focus(); return; }
+                settings.Filters[name] = filter.Copy(); Try(settings.Save); box.Clear(); fill();
+            }));
+            card.Children.Add(row);
+
+            Action<Filter, Framing, bool, bool, VideoMode, List<string>> put = delegate(Filter f, Framing place, bool flipped, bool following, VideoMode size, List<string> on)
+            {
+                use(f.Copy()); foreach (var s in sliders) s(); fill();
+                settings.Mirror = flipped; mirror.IsChecked = flipped; if (preview != null) preview.Mirror = flipped;
+                settings.Effects = on.ToList(); foreach (CheckBox c in lasting.Children) c.IsChecked = on.Contains((string)c.Content);
+                if (preview != null) preview.Effects.On = on.ToArray();
+                track(false); move(place); if (following) track(true);
+                if (size != null) pick(size);
+                Try(settings.Save);
+            };
+            resets.Add(delegate
+            {
+                var f = filter; var place = framing; bool flipped = settings.Mirror, following = settings.FollowFace; var size = quality; var on = settings.Effects.ToList();
+                put(new Filter(), new Framing(), false, false, usual, new List<string>());
+                return delegate { put(f, place, flipped, following, size, on); };
+            });
+            return stop;
+        }
+
+        static string Percent(CameraControl c, int v) { return Math.Round((v - c.Min) * 100.0 / (c.Max - c.Min)) + "%"; }
+
+        void LooksCard(Camera cam, Action refresh)
+        {
+            var card = Card("Saved looks", "Keep a set of camera settings and switch back to it in one click.");
+            var list = new WrapPanel(); card.Children.Add(list);
+            Dictionary<string, Dictionary<string, object>> looks;
+            if (!settings.Looks.TryGetValue(cam.Id, out looks)) looks = new Dictionary<string, Dictionary<string, object>>();
+            Action fill = null;
+            fill = delegate
+            {
+                list.Children.Clear();
+                foreach (string each in looks.Keys.ToList())
+                {
+                    string name = each;
+                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); refresh(); }); use.Margin = new Thickness(0, 0, 2, 8);
+                    var remove = Button("\u00D7", false, delegate { looks.Remove(name); Try(settings.Save); fill(); });
+                    remove.Padding = new Thickness(9, 7, 9, 7); remove.Margin = new Thickness(0, 0, 12, 8);
+                    remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
+                    list.Children.Add(use); list.Children.Add(remove);
+                }
+            };
+            fill();
+            var box = new TextBox { Width = 180, MaxLength = 40, Margin = new Thickness(0, 0, 8, 8), VerticalAlignment = VerticalAlignment.Top };
+            AutomationProperties.SetName(box, "Name for this look");
+            var label = Text("Name", null); label.Margin = new Thickness(0, 7, 8, 0);
+            var row = new WrapPanel(); row.Children.Add(label); row.Children.Add(box);
+            row.Children.Add(Button("Save current look", false, delegate
+            {
+                string name = box.Text.Trim();
+                if (name == "") { Say("Give the look a name first, such as Daytime."); box.Focus(); return; }
+                looks[name] = cam.Snapshot(); settings.Looks[cam.Id] = looks;
+                Try(settings.Save); box.Clear(); fill();
+            }));
+            row.Children.Add(Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); }));
+            card.Children.Add(row);
+        }
+
+        internal static void ApplyLook(Camera cam, Dictionary<string, object> look)
+        {
+            foreach (var c in cam.Controls)
+            {
+                object saved; if (!look.TryGetValue(c.Key, out saved)) continue;
+                var pair = ((IEnumerable)saved).Cast<object>().ToArray();
+                c.Write(Convert.ToInt32(pair[0]), Convert.ToBoolean(pair[1]));
+            }
+        }
+
+        void AudioPage(AudioDevice a)
+        {
+            Header(a.Name, a.IsDefault ? (a.IsMic ? "Apps use this microphone unless you choose another in the app." : "Your sound plays here.") : "Connected, but not the one Windows uses.");
+            bool loading = false;
+            var level = Card("Volume", null);
+            var s = new Slider { Minimum = 0, Maximum = 100, SmallChange = 2, LargeChange = 10 };
+            var shown = Text("", "Quiet"); var mute = new CheckBox { Content = "Mute" };
+            Action read = delegate { loading = true; s.Value = a.Volume; shown.Text = a.Volume + "%"; mute.IsChecked = a.Muted; loading = false; };
+            s.ValueChanged += delegate { if (!loading) Try(delegate { a.Volume = (int)Math.Round(s.Value); shown.Text = a.Volume + "%"; }); };
+            mute.Click += delegate { Try(delegate { a.Muted = mute.IsChecked == true; }); };
+            read(); onSlow = read;
+            level.Children.Add(Row("Level", s, shown, mute)); AutomationProperties.SetName(mute, "Mute");
+
+            var meter = new ProgressBar { Minimum = 0, Maximum = 1, Margin = new Thickness(0, 0, 0, 12) };
+            AutomationProperties.SetName(meter, "Sound level");
+            double smooth = 0;
+            onFast = delegate { smooth = Math.Max(a.IsMic && !a.Listening ? 0 : Math.Sqrt(a.Peak), smooth * 0.82); meter.Value = smooth; };
+            var live = a.IsMic ? Card("Test your microphone", "Speak and watch the bar move. Nothing is recorded.") : Card("What's playing", "The bar moves while sound is playing here.");
+            live.Children.Add(meter);
+            if (a.IsMic)
+            {
+                Button test = null;
+                test = Button("Start test", true, delegate
+                {
+                    Try(delegate { if (a.Listening) a.StopListening(); else a.StartListening(); });
+                    test.Content = a.Listening ? "Stop test" : "Start test";
+                });
+                test.HorizontalAlignment = HorizontalAlignment.Left; live.Children.Add(test);
+                onLeave = delegate { a.StopListening(); };
+            }
+
+            if (!a.IsDefault)
+            {
+                var use = Card(a.IsMic ? "Use this microphone" : "Play sound here", "Switches Windows, and apps that follow it, to this device for calls and everything else.");
+                var b = Button(a.IsMic ? "Use this microphone" : "Play sound here", false, delegate { Try(delegate { Audio.MakeDefault(a.Id); Scan(); }); });
+                b.HorizontalAlignment = HorizontalAlignment.Left; use.Children.Add(b);
+            }
+        }
+
+        void InputPage(InputDevice d)
+        {
+            Header(d.Name, d.Connection);
+            var card = Card("Battery", null);
+            if (d.BatteryPercent >= 0) card.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = d.BatteryPercent, Margin = new Thickness(0, 0, 0, 10) });
+            card.Children.Add(Text(d.BatteryText ?? (d.Connection.StartsWith("USB cable") ? "Powered by its cable." : "No answer yet. Move or click the device to wake it, then check again."), null));
+            if (d.BatteryPercent < 0 && d.BatteryMillivolts > 0) card.Children.Add(Text("This model reports voltage, not a percentage. Full is about 4.2 V and empty is about 3.5 V.", "Quiet"));
+            var again = Button("Check again", false, LoadInputs); again.HorizontalAlignment = HorizontalAlignment.Left; again.Margin = new Thickness(0, 12, 0, 0);
+            card.Children.Add(again);
+        }
+
+        void SettingsPage()
+        {
+            Header("Settings", "Your camera, sound and settings stay on this PC. Deskside has no account and only goes online to look for updates.");
+            var card = Card("Mute shortcut", "Press Ctrl+Alt+M anywhere to mute or unmute the microphone Windows is using. Works while Deskside is open.");
+            var on = new CheckBox { Content = "Use Ctrl+Alt+M", IsChecked = settings.MuteShortcut };
+            on.Click += delegate
+            {
+                bool want = on.IsChecked == true;
+                if (!SetShortcut(want) && want) { on.IsChecked = false; Say("Another app already uses Ctrl+Alt+M, so it can't be turned on."); return; }
+                settings.MuteShortcut = want; Try(settings.Save);
+                navStatus["settings"].Text = want ? "Mute shortcut on" : "Mute shortcut off";
+            };
+            card.Children.Add(on);
+            Card("Running alongside Logi Tune", "Both apps control the same devices. If a camera setting jumps back, Logi Tune may be putting its own value back, so close it while you use Deskside.");
+            var news = Card("Updates", "New versions come from Deskside's page on GitHub. They install when you open or close Deskside, and never while your camera is on.");
+            var state = Text("", "Quiet"); state.Margin = new Thickness(0, 6, 0, 0); AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+            var own = new CheckBox { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
+            own.Click += delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); };
+            var look = Button("Check for updates", false, delegate { CheckForUpdate(false, delegate(string s) { state.Text = s; }); }); look.HorizontalAlignment = HorizontalAlignment.Left;
+            news.Children.Add(own); news.Children.Add(look); news.Children.Add(state);
+            Card("About Deskside", null).Children.Add(Text(Look.Credit + ". Version " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3), null));
+        }
+
+        // ---- shortcut and plug events
+
+        // Only held while the camera is on, so other apps can use these keys the rest of the time.
+        void EffectKeys(bool on)
+        {
+            IntPtr h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return;
+            int taken = 0;
+            for (int i = 0; i < EffectEngine.Bursts.Length; i++) { UnregisterHotKey(h, 10 + i); if (on && !RegisterHotKey(h, 10 + i, 0x4003, 0x31 + i)) taken++; }
+            if (taken > 0) Say("Another app already uses " + (taken == 1 ? "one" : "some") + " of the Ctrl+Alt+1 to 4 shortcuts, so not all of them will work.");
+        }
+
+        bool SetShortcut(bool on)
+        {
+            IntPtr h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero) return false;
+            UnregisterHotKey(h, 1);
+            return !on || RegisterHotKey(h, 1, 0x4003, 0x4D);
+        }
+
+        IntPtr OnMessage(IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled)
+        {
+            if (message == 0x0312 && w.ToInt32() >= 10) { if (live != null) live.Effects.Burst(EffectEngine.Bursts[w.ToInt32() - 10]); }
+            else if (message == 0x0312) Try(delegate
+            {
+                var mic = audio.FirstOrDefault(a => a.IsMic && a.IsDefault);
+                if (mic == null) { Say("There's no microphone to mute."); return; }
+                mic.Muted = !mic.Muted; SlowTick();
+                (mic.Muted ? System.Media.SystemSounds.Hand : System.Media.SystemSounds.Asterisk).Play();
+            });
+            else if (message == 0x0219) { rescan.Stop(); rescan.Start(); }
+            return IntPtr.Zero;
+        }
+
+        internal IEnumerable<string> PageIds { get { return nav.Items.Cast<ListBoxItem>().Where(i => i.Tag != null).Select(i => (string)i.Tag); } }
+        internal void Select(string id) { nav.SelectedItem = nav.Items.Cast<ListBoxItem>().First(i => (string)i.Tag == id); }
+        // For the layout check: the list, a tab of the last camera, or the first page of a kind.
+        internal void ShowCompact(string step)
+        {
+            bool isTab = tabNames.Contains(step); browsing = step == "list"; if (isTab) tab = step;
+            if (!browsing) { var ids = PageIds.Where(i => i.StartsWith(isTab ? "cam:" : step)).ToList(); if (ids.Count > 0) Select(ids.Last()); }
+            Arrange();
+        }
+        internal FrameworkElement Page { get { return page; } }
+        internal bool InputsReady { get { return !inputsLoading; } }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length == 2 && args[0] == "--camerafeed") return SelfTest.Feed(int.Parse(args[1]));
+            if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1], false);
+            if (args.Length == 2 && args[0] == "--selftest-quiet") return SelfTest.Run(args[1], true);   // changes no device settings
+            var app = new Application();
+            Look.Load(app);
+            bool shots = args.Length == 2 && args[0] == "--screens";
+            string problem;
+            var window = new MainWindow(Settings.Load(out problem), problem);
+            if (args.Contains("--minimized")) window.WindowState = WindowState.Minimized;
+            if (shots) window.KeepSizes = false; if (shots) window.Loaded += async delegate { await Screens(app, window, args[1]); app.Shutdown(); };
+            return app.Run(window);
+        }
+
+        // Draws each page of this window (not the desktop) to PNG files, for checking the layout. The camera stays off.
+        static async Task Screens(Application app, MainWindow window, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            foreach (bool fx in new[] { false, true })
+            {
+                var sheet = new PngBitmapEncoder(); sheet.Frames.Add(BitmapFrame.Create(SelfTest.Sheet(fx)));
+                using (var f = File.Create(Path.Combine(folder, fx ? "effects.png" : "filters.png"))) sheet.Save(f);
+            }
+            for (int i = 0; i < 40 && !window.InputsReady; i++) await Task.Delay(250);
+            foreach (bool narrow in new[] { false, true })
+            {
+                int n = 0;
+                foreach (string id in window.PageIds.ToList())
+                {
+                    window.Width = narrow ? 660 : 1060;
+                    window.Select(id);
+                    await Task.Delay(120);
+                    // Camera pages are long, so draw the whole page instead of just the visible part.
+                    foreach (var root in id.StartsWith("cam:") ? new[] { (FrameworkElement)window.Content, window.Page } : new[] { (FrameworkElement)window.Content })
+                    {
+                    var bitmap = new RenderTargetBitmap((int)root.ActualWidth + 80, (int)root.ActualHeight + 80, 96, 96, PixelFormats.Pbgra32);
+                    var back = new DrawingVisual();
+                    using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth + 80, root.ActualHeight + 80));
+                    bitmap.Render(back); bitmap.Render(root);
+                    var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+                    using (var f = File.Create(Path.Combine(folder, (narrow ? "narrow-" : "wide-") + (n++).ToString("00") + "-" + id.Split(':')[0] + ".png"))) png.Save(f);
+                    }
+                }
+            }
+            window.SetCompact(true); window.Width = 430; window.Height = 800;
+            foreach (string step in new[] { "list", "Adjustments", "Filters", "Effects", "Video", "aud:", "settings" })
+            {
+                window.ShowCompact(step); await Task.Delay(150); var root = (FrameworkElement)window.Content;
+                var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32); var back = new DrawingVisual();
+                using (var dc = back.RenderOpen()) dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+                bitmap.Render(back); bitmap.Render(root); var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
+                using (var f = File.Create(Path.Combine(folder, "compact-" + step.TrimEnd(':') + ".png"))) png.Save(f);
+            }
+        }
+    }
+
+    // Exercises the real devices and puts every value back.
+    static class SelfTest
+    {
+        static byte[] TestCard(int w, int h)
+        {
+            var px = new byte[w * h * 4];
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 4; double fx = (x - w * 0.5) / h, fy = (y - h * 0.55) / h;
+                int r = 90 + 90 * x / w, g = 120 + 50 * y / h, b = 170 - 80 * x / w;                       // wall
+                if (fx * fx * 1.6 + fy * fy < 0.06) { r = 214 - 60 * x / w; g = 160 - 40 * x / w; b = 130 - 40 * x / w; }  // face
+                else if (fy > 0.22 && fx * fx * 1.2 < fy * 0.5) { r = 40; g = 90; b = 130; }                 // jumper
+                if (x < w / 9) { int k = y * 6 / h; r = k == 0 || k > 3 ? 230 : 20; g = k == 1 || k == 3 || k == 5 ? 220 : 20; b = k == 2 || k > 2 && k != 5 ? 220 : 20; }
+                px[i] = (byte)b; px[i + 1] = (byte)g; px[i + 2] = (byte)r; px[i + 3] = 255;
+            }
+            return px;
+        }
+
+        static void FilterChecks(Action<string, Func<string>> check, StringBuilder log)
+        {
+            const int w = 640, h = 480; var card = TestCard(w, h); var engine = new FilterEngine();
+            check("no filter leaves the picture untouched", delegate { var p = (byte[])card.Clone(); engine.Apply(p, w, h, new Filter()); return p.SequenceEqual(card) ? null : "changed"; });
+            check("colour strength -100 is pure grey", delegate
+            {
+                var p = (byte[])card.Clone(); engine.Apply(p, w, h, new Filter().With("colour", -100));
+                for (int i = 0; i < p.Length; i += 4) if (p[i] != p[i + 1] || p[i] != p[i + 2]) return "tinted at " + i; return null;
+            });
+            check("every control changes the picture at both ends", delegate
+            {
+                foreach (var x in Filter.All) foreach (int v in new[] { x.Min, x.Max })
+                {
+                    if (v == 0) continue;
+                    var start = new Filter(); if (x.Key == "hue") start = start.With("wash", 80);
+                    var a = (byte[])card.Clone(); engine.Apply(a, w, h, start);
+                    var b = (byte[])card.Clone(); engine.Apply(b, w, h, start.With(x.Key, x.Key == "hue" ? 180 : v));
+                    if (a.SequenceEqual(b)) return x.Key + " " + v + " did nothing";
+                }
+                return null;
+            });
+            check("flip and mirror", delegate
+            {
+                var from = new byte[] { 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 3, 0, 4, 4, 4, 0 }; var to = new byte[16];
+                var pin = GCHandle.Alloc(from, GCHandleType.Pinned);
+                try { CameraPreview.Arrange(pin.AddrOfPinnedObject(), to, 2, 2, true, true); } finally { pin.Free(); }
+                return to[0] == 4 && to[4] == 3 && to[8] == 2 && to[12] == 1 ? null : string.Join(",", to);
+            });
+            foreach (var each in Filter.BuiltIn.Skip(1))
+            {
+                var f = each; double ms = 0;
+                check("filter " + f.Key + " keeps up with 30 pictures a second", delegate
+                {
+                    var p = new byte[card.Length]; engine.Apply((byte[])card.Clone(), w, h, f.Value);
+                    var clock = new System.Diagnostics.Stopwatch();
+                    for (int i = 0; i < 20; i++) { Buffer.BlockCopy(card, 0, p, 0, p.Length); clock.Start(); engine.Apply(p, w, h, f.Value); clock.Stop(); }
+                    ms = clock.Elapsed.TotalMilliseconds / 20; return ms < 25 ? null : ms.ToString("0.0") + " ms";
+                });
+                log.AppendLine("        " + ms.ToString("0.0") + " ms per picture");
+            }
+        }
+
+        static void FramingChecks(Action<string, Func<string>> check, StringBuilder log)
+        {
+            const int w = 1920, h = 1080; var card = TestCard(w, h); var to = new byte[card.Length];
+            check("framing: the whole picture comes through unchanged", delegate { new Framing().Apply(card, to, w, h); for (int i = 0; i < card.Length; i++) if (i % 4 != 3 && card[i] != to[i]) return "differs at " + i; return null; });
+            check("framing: a drag moves the picture with the pointer", delegate
+            {
+                var a = new Framing().ZoomTo(2); var b = a.Drag(0.1, -0.1);
+                var pa = new byte[card.Length]; var pb = new byte[card.Length]; a.Apply(card, pa, w, h); b.Apply(card, pb, w, h);
+                // What was at (600, 700) should now be 192 right and 108 up.
+                for (int c = 0; c < 3; c++) if (Math.Abs(pa[(700 * w + 600) * 4 + c] - pb[(592 * w + 792) * 4 + c]) > 2) return "didn't follow";
+                return Math.Abs(b.X - 0.45) < 1e-9 && Math.Abs(b.Y - 0.55) < 1e-9 ? null : b.X + ", " + b.Y;
+            });
+            check("framing: stops at the edges", delegate { var f = new Framing().ZoomTo(2).Drag(9, -9); return f.X == 0.25 && f.Y == 0.75 ? null : f.X + ", " + f.Y; });
+            check("framing: the first drag zooms in a little", delegate { return new Framing().Drag(0.01, 0).Zoom == Framing.StartZoom ? null : "no"; });
+            check("framing: the wheel keeps the point under the pointer", delegate
+            {
+                var a = new Framing().ZoomTo(2); var b = a.ZoomTo(2.5, 0.7, 0.4);
+                return Math.Abs((a.X + 0.2 / 2) - (b.X + 0.2 / 2.5)) < 1e-9 && Math.Abs((a.Y - 0.1 / 2) - (b.Y - 0.1 / 2.5)) < 1e-9 ? null : "moved";
+            });
+            check("quality and framing survive saving", delegate
+            {
+                var json = new JavaScriptSerializer(); var s = new Settings(); s.Framings["c"] = new Framing().ZoomTo(2).Drag(0.1, 0); s.Quality["c"] = new VideoMode { Width = 1920, Height = 1080, Fps = 30 };
+                var b = json.Deserialize<Settings>(json.Serialize(s)); return b.Framings["c"].X == s.Framings["c"].X && b.Quality["c"].Same(s.Quality["c"]) ? null : "lost";
+            });
+            // The heaviest everyday mix at 1080p has to fit in the 33 ms between pictures.
+            foreach (string each in new[] { "", "Kaleidoscope", "Old TV" })
+            {
+                string name = each; double ms = 0;
+                check("1080p mirrored, zoomed, filtered" + (name == "" ? "" : " with " + name) + " keeps up", delegate
+                {
+                    var pin = GCHandle.Alloc(card, GCHandleType.Pinned); var engine = new FilterEngine(); var fx = new EffectEngine(); if (name != "") fx.On = new[] { name };
+                    var a = new byte[card.Length]; var f = new Framing().ZoomTo(1.7); var clock = new System.Diagnostics.Stopwatch();
+                    try { for (int i = 0; i < 33; i++) { if (i == 3) clock.Restart(); CameraPreview.Arrange(pin.AddrOfPinnedObject(), a, w, h, true, true); f.Apply(a, to, w, h); engine.Apply(to, w, h, Filter.BuiltIn[1].Value); fx.Apply(to, w, h, i / 30.0); } }
+                    finally { pin.Free(); }
+                    ms = clock.Elapsed.TotalMilliseconds / 30; return ms < 33 ? null : "too slow";
+                });
+                log.AppendLine("        " + ms.ToString("0.0") + " ms a picture");
+            }
+        }
+
+        static void EffectChecks(Action<string, Func<string>> check, StringBuilder log)
+        {
+            const int w = 1280, h = 720; var card = TestCard(w, h);
+            check("no effects leaves the picture untouched", delegate { var p = (byte[])card.Clone(); new EffectEngine().Apply(p, w, h, 1); return p.SequenceEqual(card) ? null : "changed"; });
+            foreach (var each in EffectEngine.Lasting.Concat(EffectEngine.Bursts))
+            {
+                string name = each; bool burst = EffectEngine.Bursts.Contains(name); double worst = 0, total = 0;
+                check("effect " + name + " shows and keeps up at 1280x720", delegate
+                {
+                    var e = new EffectEngine(); if (burst) e.Burst(name); else e.On = new[] { name };
+                    var p = new byte[card.Length]; bool changed = false; int n = 0;
+                    var tiny = TestCard(33, 17); var small = new EffectEngine { On = e.On }; if (burst) small.Burst(name);
+                    for (double t = 0; t < 4.4; t += 0.1, n++)
+                    {
+                        // Ghost trails only show when something moves, so slide the picture.
+                        int slide = name == "Ghost trails" ? n * 400 : 0;
+                        Buffer.BlockCopy(card, slide, p, 0, p.Length - slide); var before = (byte[])p.Clone();
+                        var clock = System.Diagnostics.Stopwatch.StartNew(); e.Apply(p, w, h, t); double ms = clock.Elapsed.TotalMilliseconds;
+                        if (n > 1) { worst = Math.Max(worst, ms); total += ms; }
+                        changed |= !p.SequenceEqual(before);
+                        small.Apply(tiny, 33, 17, t);
+                    }
+                    total /= n - 2;
+                    if (!changed) return "nothing drawn";
+                    if (burst) { var after = (byte[])card.Clone(); e.Apply(after, w, h, 9); if (!after.SequenceEqual(card)) return "never ended"; }
+                    return total < 25 ? null : total.ToString("0.0") + " ms average";
+                });
+                log.AppendLine("        " + total.ToString("0.0") + " ms average, " + worst.ToString("0.0") + " ms worst");
+            }
+        }
+
+        // Turns the virtual camera on and shows a moving test card for some seconds, so another program can read it.
+        public static int Feed(int seconds)
+        {
+            bool was = CameraSetup.IsOn;
+            CameraSetup.TurnOn();
+            try
+            {
+                using (var pipe = FramePipe.Create())
+                {
+                    var card = TestCard(1280, 720); var p = new byte[card.Length]; var fx = new EffectEngine { On = new[] { "Snow" } };
+                    var clock = System.Diagnostics.Stopwatch.StartNew(); double next = 0;
+                    while (clock.Elapsed.TotalSeconds < seconds)
+                    {
+                        double t = clock.Elapsed.TotalSeconds; if (t > next) { fx.Burst("Confetti"); next = t + 3; }
+                        Buffer.BlockCopy(card, 0, p, 0, p.Length); fx.Apply(p, 1280, 720, t); pipe.Write(p, 1280, 720); System.Threading.Thread.Sleep(20);
+                    }
+                }
+            }
+            finally { if (!was) CameraSetup.TurnOff(); }
+            return 0;
+        }
+
+        // One picture showing every built-in filter, or every effect, on a drawn test card.
+        internal static BitmapSource Sheet(bool effects)
+        {
+            const int w = 320, h = 240; var names = EffectEngine.Lasting.Concat(EffectEngine.Bursts).ToArray(); int n = effects ? names.Length : Filter.BuiltIn.Length, cols = 5, rows = (n + cols - 1) / cols;
+            var sheet = new WriteableBitmap(w * cols, h * rows, 96, 96, PixelFormats.Bgr32, null);
+            for (int i = 0; i < n; i++) { var p = TestCard(w, h);
+                if (!effects) new FilterEngine().Apply(p, w, h, Filter.BuiltIn[i].Value);
+                else { var e = new EffectEngine(); if (i < EffectEngine.Lasting.Length) e.On = new[] { names[i] }; else e.Burst(names[i]); for (int k = 0; k < 12; k++) { p = TestCard(w, h); if (names[i] == "Ghost trails") Buffer.BlockCopy(p, 0, p, k * 32, p.Length - k * 32); e.Apply(p, w, h, k * 0.165); } }
+                 sheet.WritePixels(new Int32Rect(i % cols * w, i / cols * h, w, h), p, w * 4, 0); }
+            return sheet;
+        }
+
+        public static int Run(string output, bool quiet)
+        {
+            var log = new StringBuilder(); int failed = 0;
+            Action<string, Func<string>> check = delegate(string name, Func<string> test)
+            {
+                string bad; try { bad = test(); } catch (Exception e) { bad = e.GetType().Name + ": " + e.Message.Trim(); }
+                if (bad != null) failed++;
+                log.AppendLine((bad == null ? "PASS  " : "FAIL  ") + name + (bad == null ? "" : "  -> " + bad));
+            };
+            foreach (var each in Cameras.List())
+            {
+                var cam = each; cam.Open();
+                log.AppendLine("CAMERA  " + cam.Name + "  [" + string.Join(", ", cam.Controls.Select(c => c.Key + (c.CanAuto ? "*" : ""))) + "]");
+                if (!quiet) foreach (var each2 in cam.Controls)
+                {
+                    var c = each2;
+                    check("  change and restore " + c.Key, delegate
+                    {
+                        int before, now; bool auto, nowAuto;
+                        if (!c.Read(out before, out auto)) return "cannot read";
+                        int target = before + c.Step <= c.Max ? before + c.Step : before - c.Step;
+                        string bad = null;
+                        if (!c.Write(target, false)) bad = "write refused";
+                        else if (!c.Read(out now, out nowAuto) || now != target) bad = "wrote " + target + ", read " + now;
+                        c.Write(before, auto);
+                        c.Read(out now, out nowAuto);
+                        if (nowAuto != auto || (!auto && now != before)) bad = (bad ?? "") + " NOT RESTORED";
+                        return bad;
+                    });
+                }
+                if (!quiet) check("  saved look survives saving to disk format", delegate
+                {
+                    var json = new JavaScriptSerializer();
+                    var s = new Settings(); s.Looks[cam.Id] = new Dictionary<string, Dictionary<string, object>> { { "a", cam.Snapshot() } };
+                    var back = json.Deserialize<Settings>(json.Serialize(s));
+                    string was = json.Serialize(cam.Snapshot());
+                    MainWindow.ApplyLook(cam, back.Looks[cam.Id]["a"]);
+                    return back.Looks[cam.Id]["a"].Count == cam.Controls.Count ? null : "lost controls: " + was;
+                });
+                foreach (var offered in cam.Modes())
+                {
+                    var m = offered;
+                    check("  connects at " + m.Height + "p, " + m.Fps + " a second (camera not started)", delegate { using (var p = new CameraPreview(cam, m)) return p.Width == m.Width && p.Height == m.Height ? null : "got " + p.Width + "x" + p.Height; });
+                }
+                cam.Close();
+            }
+            if (!quiet) foreach (var each in Audio.List())
+            {
+                var a = each;
+                log.AppendLine((a.IsMic ? "MIC     " : "SPEAKER ") + a.Name + "  " + a.Volume + "%" + (a.Muted ? " muted" : "") + (a.IsDefault ? " default" : ""));
+                check("  volume change and restore", delegate
+                {
+                    int before = a.Volume, target = before > 0 ? before - 1 : 1;
+                    try { a.Volume = target; return Math.Abs(a.Volume - target) <= 1 ? null : "read " + a.Volume; }
+                    finally { a.Volume = before; }
+                });
+                // Someone may be on a call: never mute the devices in use.
+                if (a.IsDefault) log.AppendLine("SKIP    mute (device in use)");
+                else check("  mute change and restore", delegate { bool m = a.Muted; try { a.Muted = !m; return a.Muted == !m ? null : "unchanged"; } finally { a.Muted = m; } });
+                if (a.IsDefault) check("  set default (same device)", delegate { Audio.MakeDefault(a.Id); return Audio.DefaultId(a.IsMic) == a.Id ? null : "default moved"; });
+            }
+            FilterChecks(check, log);
+            EffectChecks(check, log);
+            FramingChecks(check, log);
+            check("mice and keyboards", delegate
+            {
+                foreach (var d in InputDevices.List()) log.AppendLine("INPUT   " + d.Name + " | " + d.Connection + " | " + (d.Answered ? "answered" : "no answer") + " | battery " + (d.BatteryText ?? "-"));
+                return null;
+            });
+            log.AppendLine(failed == 0 ? "ALL PASSED" : failed + " FAILED");
+            File.WriteAllText(output, log.ToString());
+            return failed;
+        }
+    }
+}

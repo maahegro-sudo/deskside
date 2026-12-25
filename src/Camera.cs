@@ -1,0 +1,401 @@
+// Webcam picture controls and live preview, through DirectShow. Works with any standard USB webcam.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+namespace Deskside
+{
+    [ComImport, Guid("62BE5D10-60EB-11D0-BD3B-00A0C911CE86")] class DeviceEnumCom { }
+    [ComImport, Guid("E436EBB3-524F-11CE-9F53-0020AF0BA770")] class FilterGraphCom { }
+    [ComImport, Guid("BF87B6E1-8C27-11D0-B3F0-00AA003761C5")] class CaptureBuilderCom { }
+
+    [ComImport, Guid("29840822-5B84-11D0-BD3B-00A0C911CE86"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICreateDevEnum { [PreserveSig] int CreateClassEnumerator(ref Guid category, out IEnumMoniker monikers, int flags); }
+
+    [ComImport, Guid("55272A00-42CB-11CE-8135-00AA004BB851"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyBag { [PreserveSig] int Read([MarshalAs(UnmanagedType.LPWStr)] string name, ref object value, IntPtr log); }
+
+    [ComImport, Guid("56A86895-0AD4-11CE-B03A-0020AF0BA770"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IBaseFilter { }
+
+    [ComImport, Guid("C6E13360-30AC-11D0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAMVideoProcAmp
+    {
+        [PreserveSig] int GetRange(int prop, out int min, out int max, out int step, out int def, out int flags);
+        [PreserveSig] int Set(int prop, int value, int flags);
+        [PreserveSig] int Get(int prop, out int value, out int flags);
+    }
+
+    [ComImport, Guid("C6E13370-30AC-11D0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAMCameraControl
+    {
+        [PreserveSig] int GetRange(int prop, out int min, out int max, out int step, out int def, out int flags);
+        [PreserveSig] int Set(int prop, int value, int flags);
+        [PreserveSig] int Get(int prop, out int value, out int flags);
+    }
+
+    [ComImport, Guid("56A868A9-0AD4-11CE-B03A-0020AF0BA770"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IGraphBuilder { [PreserveSig] int AddFilter(IBaseFilter filter, [MarshalAs(UnmanagedType.LPWStr)] string name); }
+
+    [ComImport, Guid("93E5A4E0-2D50-11D2-ABFA-00A0C9C6E38D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ICaptureGraphBuilder2
+    {
+        [PreserveSig] int SetFiltergraph(IGraphBuilder graph);
+        [PreserveSig] int GetFiltergraph(out IGraphBuilder graph);
+        void Unused1();
+        [PreserveSig] int FindInterface(ref Guid category, ref Guid type, IBaseFilter filter, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object found);
+        [PreserveSig] int RenderStream(ref Guid category, ref Guid type, [MarshalAs(UnmanagedType.IUnknown)] object source, IBaseFilter middle, IBaseFilter sink);
+    }
+
+    [ComImport, Guid("56A868B1-0AD4-11CE-B03A-0020AF0BA770"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    interface IMediaControl { [PreserveSig] int Run(); [PreserveSig] int Pause(); [PreserveSig] int Stop(); }
+
+    [ComImport, Guid("C6E13340-30AC-11D0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAMStreamConfig
+    {
+        [PreserveSig] int SetFormat(IntPtr type);
+        [PreserveSig] int GetFormat(out IntPtr type);
+        [PreserveSig] int GetNumberOfCapabilities(out int count, out int size);
+        [PreserveSig] int GetStreamCaps(int index, out IntPtr type, IntPtr caps);
+    }
+
+    [ComImport, Guid("C1F400A0-3F08-11D3-9F0B-006008039E37")] class SampleGrabberCom { }
+    [ComImport, Guid("C1F400A4-3F08-11D3-9F0B-006008039E37")] class NullRendererCom { }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MediaType
+    {
+        public Guid Major, Sub;
+        public int FixedSize, Compressed, SampleSize;
+        public Guid Format;
+        public IntPtr Unknown; public int FormatLength; public IntPtr FormatData;
+    }
+
+    [ComImport, Guid("0579154A-2B53-4994-B0D0-E773148EFF85"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISampleGrabberCB
+    {
+        [PreserveSig] int SampleCB(double time, IntPtr sample);
+        [PreserveSig] int BufferCB(double time, IntPtr buffer, int length);
+    }
+
+    [ComImport, Guid("6B652FFF-11FE-4FCE-92AD-0266B5D7C78F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISampleGrabber
+    {
+        [PreserveSig] int SetOneShot(int on);
+        [PreserveSig] int SetMediaType(ref MediaType type);
+        [PreserveSig] int GetConnectedMediaType(out MediaType type);
+        [PreserveSig] int SetBufferSamples(int on);
+        [PreserveSig] int GetCurrentBuffer(ref int size, IntPtr buffer);
+        [PreserveSig] int GetCurrentSample(IntPtr sample);
+        [PreserveSig] int SetCallback(ISampleGrabberCB callback, int which);
+    }
+
+    class CameraControl
+    {
+        public string Key, Label, Group;
+        public int Min, Max, Step, Default;
+        public bool CanAuto, CanManual;
+        public string[] Choices;   // set when the values are named options, counting from 0, not a scale
+        internal bool Lens;   // true: IAMCameraControl, false: IAMVideoProcAmp
+        internal int Prop;
+        internal object Filter;
+
+        public bool Read(out int value, out bool auto)
+        {
+            int flags;
+            int hr = Lens ? ((IAMCameraControl)Filter).Get(Prop, out value, out flags) : ((IAMVideoProcAmp)Filter).Get(Prop, out value, out flags);
+            auto = (flags & 1) != 0;
+            return hr == 0;
+        }
+
+        public bool Write(int value, bool auto)
+        {
+            value = Math.Max(Min, Math.Min(Max, value));
+            if (Step > 1) value = Min + (int)Math.Round((value - Min) / (double)Step) * Step;
+            int flags = auto ? 1 : 2;
+            return (Lens ? ((IAMCameraControl)Filter).Set(Prop, value, flags) : ((IAMVideoProcAmp)Filter).Set(Prop, value, flags)) == 0;
+        }
+
+        public bool Reset() { return Write(Default, CanAuto); }
+    }
+
+    // A picture size and frame rate.
+    class VideoMode
+    {
+        public int Width, Height, Fps;
+        public bool Same(VideoMode o) { return o != null && o.Width == Width && o.Height == Height && o.Fps == Fps; }
+    }
+
+    // One entry of the list a camera gives of what it can send.
+    class Offer
+    {
+        public int Index, Width, Height, Kind;   // kind 0: uncompressed, 1: Motion JPEG, 2: anything else
+        public long Shortest, Longest;           // time per frame, in 100 ns units
+        public bool Fits(VideoMode m) { long t = 10000000 / m.Fps; return Width == m.Width && Height == m.Height && Shortest <= t * 1.005 && Longest >= t * 0.995; }
+
+        static readonly Guid videoInfo = new Guid("05589F80-C356-11CE-BF01-00AA0055595A");
+        static readonly string[] raw = { "32595559-0000-0010-8000-00AA00389B71", "3231564E-0000-0010-8000-00AA00389B71", "30323449-0000-0010-8000-00AA00389B71", "E436EB7D-524F-11CE-9F53-0020AF0BA770" };
+
+        internal static IAMStreamConfig Config(object builder, object source)
+        {
+            object o; Guid iid = typeof(IAMStreamConfig).GUID, capture = new Guid("FB6C4281-0353-11D1-905F-0000C0CC16BA"), video = new Guid("73646976-0000-0010-8000-00AA00389B71");
+            return ((ICaptureGraphBuilder2)builder).FindInterface(ref capture, ref video, (IBaseFilter)source, ref iid, out o) == 0 ? o as IAMStreamConfig : null;
+        }
+
+        // Lists the offers. With a mode, asks the camera for that offer at that frame rate instead.
+        internal static List<Offer> Read(IAMStreamConfig config, int set, VideoMode mode, out bool accepted)
+        {
+            var found = new List<Offer>(); accepted = false; int count, size;
+            if (config == null || config.GetNumberOfCapabilities(out count, out size) != 0) return found;
+            IntPtr caps = Marshal.AllocHGlobal(Math.Max(128, size));
+            try
+            {
+                for (int i = mode == null ? 0 : set; i < (mode == null ? count : set + 1); i++)
+                {
+                    IntPtr p; if (config.GetStreamCaps(i, out p, caps) != 0) continue;
+                    var t = (MediaType)Marshal.PtrToStructure(p, typeof(MediaType));
+                    if (t.FormatLength >= 88 && t.Format == videoInfo)
+                    {
+                        string sub = t.Sub.ToString().ToUpperInvariant();
+                        found.Add(new Offer { Index = i, Width = Marshal.ReadInt32(t.FormatData, 52), Height = Math.Abs(Marshal.ReadInt32(t.FormatData, 56)),
+                            Shortest = Marshal.ReadInt64(caps, 104), Longest = Marshal.ReadInt64(caps, 112), Kind = raw.Contains(sub) ? 0 : sub.StartsWith("47504A4D") ? 1 : 2 });
+                        if (mode != null) { Marshal.WriteInt64(t.FormatData, 40, 10000000 / mode.Fps); accepted = config.SetFormat(p) == 0; }
+                    }
+                    Marshal.FreeCoTaskMem(t.FormatData); Marshal.FreeCoTaskMem(p);
+                }
+            }
+            finally { Marshal.FreeHGlobal(caps); }
+            return found;
+        }
+    }
+
+    class Camera
+    {
+        public string Id, Name;
+        public List<CameraControl> Controls = new List<CameraControl>();
+        internal IMoniker Moniker;
+        object filter;
+
+        static readonly object[][] known = {
+            new object[] { "zoom", "Zoom", "Framing", true, 3 },
+            new object[] { "pan", "Pan", "Framing", true, 0 },
+            new object[] { "tilt", "Tilt", "Framing", true, 1 },
+            new object[] { "focus", "Focus", "Lens", true, 6 },
+            new object[] { "exposure", "Exposure", "Lens", true, 4 },
+            new object[] { "gain", "Gain", "Lens", false, 9 },
+            new object[] { "backlight", "Backlight boost", "Lens", false, 8 },
+            new object[] { "lowlight", "Low light compensation", "Lens", true, 19, new[] { "Off", "On" } },
+            new object[] { "flicker", "Anti-flicker", "Lens", false, 13, new[] { "Off", "50 Hz", "60 Hz" } },
+            new object[] { "brightness", "Brightness", "Picture", false, 0 },
+            new object[] { "contrast", "Contrast", "Picture", false, 1 },
+            new object[] { "saturation", "Saturation", "Picture", false, 3 },
+            new object[] { "sharpness", "Sharpness", "Picture", false, 4 },
+            new object[] { "whitebalance", "White balance", "Picture", false, 7 },
+            new object[] { "hue", "Hue", "Picture", false, 2 },
+            new object[] { "gamma", "Gamma", "Picture", false, 5 },
+        };
+
+        internal static object Bind(IMoniker moniker)
+        {
+            object o; Guid iid = typeof(IBaseFilter).GUID;
+            moniker.BindToObject(null, null, ref iid, out o);
+            return o;
+        }
+
+        // Reads which controls this camera offers. Does not start the camera.
+        public void Open()
+        {
+            if (filter != null) return;
+            filter = Bind(Moniker);
+            Controls.Clear();
+            foreach (var k in known)
+            {
+                bool lens = (bool)k[3]; int prop = (int)k[4];
+                int min, max, step, def, flags, hr;
+                if (lens) { var c = filter as IAMCameraControl; if (c == null) continue; hr = c.GetRange(prop, out min, out max, out step, out def, out flags); }
+                else { var c = filter as IAMVideoProcAmp; if (c == null) continue; hr = c.GetRange(prop, out min, out max, out step, out def, out flags); }
+                var choices = k.Length > 5 ? (string[])k[5] : null;
+                if (hr == 0 && choices != null)
+                {
+                    // Cameras describe these loosely: some give no range, and none say they can be set by hand.
+                    int now, _; hr = lens ? ((IAMCameraControl)filter).Get(prop, out now, out _) : ((IAMVideoProcAmp)filter).Get(prop, out now, out _);
+                    if (max <= min) { min = 0; max = choices.Length - 1; }
+                    max = Math.Min(max, choices.Length - 1); flags = 2;
+                }
+                if (hr != 0 || max <= min) continue;
+                Controls.Add(new CameraControl {
+                    Key = (string)k[0], Label = (string)k[1], Group = (string)k[2], Lens = lens, Prop = prop, Filter = filter,
+                    Min = min, Max = max, Step = Math.Max(1, step), Default = def, Choices = choices, CanAuto = (flags & 1) != 0, CanManual = (flags & 2) != 0 });
+            }
+        }
+
+        // The sizes and frame rates worth offering: up to 1080p, the widest shape at each height. Does not start the camera.
+        public List<VideoMode> Modes()
+        {
+            var modes = new List<VideoMode>(); if (filter == null) return modes;
+            object builder = new CaptureBuilderCom(); bool _;
+            try
+            {
+                var offers = Offer.Read(Offer.Config(builder, filter), 0, null, out _).Where(o => o.Width <= 1920 && o.Height <= 1080).ToList();
+                foreach (int height in new[] { 1080, 720, 480, 360 })
+                {
+                    var here = offers.Where(o => o.Height == height).ToList(); if (here.Count == 0) continue;
+                    int width = here.Max(o => o.Width);
+                    foreach (int fps in new[] { 60, 30, 24, 15 }) { var m = new VideoMode { Width = width, Height = height, Fps = fps }; if (here.Any(o => o.Fits(m))) modes.Add(m); }
+                }
+            }
+            finally { Marshal.ReleaseComObject(builder); }
+            return modes;
+        }
+
+        public Dictionary<string, object> Snapshot()
+        {
+            var s = new Dictionary<string, object>();
+            foreach (var c in Controls) { int v; bool a; if (c.Read(out v, out a)) s[c.Key] = new object[] { v, a }; }
+            return s;
+        }
+
+        public void Close()
+        {
+            Controls.Clear();
+            if (filter != null && Marshal.IsComObject(filter)) Marshal.ReleaseComObject(filter);
+            filter = null;
+        }
+    }
+
+    // Pulls frames from the camera, applies the current filter and hands them on. Nothing is stored.
+    class CameraPreview : ISampleGrabberCB, IDisposable
+    {
+        object graph, builder, source, grabber, sink;
+        readonly FilterEngine engine = new FilterEngine();
+        byte[] frame, spare; bool bottomUp;
+        public int Width, Height;
+        public volatile Filter Filter = new Filter();
+        public volatile bool Mirror;
+        public volatile Framing Framing = new Framing();
+        public volatile Framing Shown = new Framing();   // what the last picture used
+        FaceFinder finder; Operator guide;
+        public volatile int Count;          // frames so far
+        public readonly EffectEngine Effects = new EffectEngine();
+        public volatile FramePipe Pipe;     // set while other apps may use Deskside Camera
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        public Action<byte[]> FrameReady;   // called on the camera's thread
+
+        // Connects the camera. It only starts in Run.
+        public CameraPreview(Camera camera, VideoMode want = null)
+        {
+            try
+            {
+                graph = new FilterGraphCom(); builder = new CaptureBuilderCom(); grabber = new SampleGrabberCom(); sink = new NullRendererCom();
+                source = Camera.Bind(camera.Moniker);
+                Guid capture = new Guid("FB6C4281-0353-11D1-905F-0000C0CC16BA"), video = new Guid("73646976-0000-0010-8000-00AA00389B71");
+                var type = new MediaType { Major = video, Sub = new Guid("E436EB7E-524F-11CE-9F53-0020AF0BA770") };   // 32-bit colour
+                Marshal.ThrowExceptionForHR(((ISampleGrabber)grabber).SetMediaType(ref type));
+                var g = (IGraphBuilder)graph;
+                Marshal.ThrowExceptionForHR(g.AddFilter((IBaseFilter)source, "Camera"));
+                Marshal.ThrowExceptionForHR(g.AddFilter((IBaseFilter)grabber, "Frames"));
+                Marshal.ThrowExceptionForHR(g.AddFilter((IBaseFilter)sink, "End"));
+                Marshal.ThrowExceptionForHR(((ICaptureGraphBuilder2)builder).SetFiltergraph(g));
+                int made = -1; bool ok;
+                var config = Offer.Config(builder, source); var offers = Offer.Read(config, 0, null, out ok);
+                // What was asked for first, then common modes. Uncompressed looks best, so it goes before Motion JPEG where both are fast enough.
+                foreach (var mode in new[] { want, new VideoMode { Width = 1280, Height = 720, Fps = 30 }, new VideoMode { Width = 640, Height = 480, Fps = 30 } })
+                {
+                    if (mode == null) continue;
+                    foreach (var offer in offers.Where(o => o.Fits(mode)).OrderBy(o => o.Kind))
+                    {
+                        Offer.Read(config, offer.Index, mode, out ok); if (!ok) continue;
+                        made = ((ICaptureGraphBuilder2)builder).RenderStream(ref capture, ref video, source, (IBaseFilter)grabber, (IBaseFilter)sink);
+                        if (made >= 0) break;
+                    }
+                    if (made >= 0) break;
+                }
+                if (made < 0) made = ((ICaptureGraphBuilder2)builder).RenderStream(ref capture, ref video, source, (IBaseFilter)grabber, (IBaseFilter)sink);
+                Marshal.ThrowExceptionForHR(made);
+                Marshal.ThrowExceptionForHR(((ISampleGrabber)grabber).GetConnectedMediaType(out type));
+                Width = Marshal.ReadInt32(type.FormatData, 52);
+                int h = Marshal.ReadInt32(type.FormatData, 56);
+                Marshal.FreeCoTaskMem(type.FormatData);
+                bottomUp = h > 0; Height = Math.Abs(h);
+                frame = new byte[Width * Height * 4]; spare = new byte[frame.Length];
+                ((ISampleGrabber)grabber).SetBufferSamples(0);
+                Marshal.ThrowExceptionForHR(((ISampleGrabber)grabber).SetCallback(this, 1));
+            }
+            catch { Dispose(); throw; }
+        }
+
+        // Null while not following a face.
+        public FaceFinder Finder { get { return finder; } }
+        public void Follow(bool on)
+        {
+            if (on == (finder != null)) return;
+            if (on) { guide = new Operator(Shown); finder = new FaceFinder(); }
+            else { var f = finder; finder = null; f.Dispose(); }
+        }
+
+        public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
+
+        int ISampleGrabberCB.SampleCB(double time, IntPtr sample) { return 0; }
+
+        int ISampleGrabberCB.BufferCB(double time, IntPtr buffer, int length)
+        {
+            var ready = FrameReady;
+            if (ready == null || length < frame.Length) return 0;
+            Arrange(buffer, frame, Width, Height, bottomUp, Mirror);
+            var framing = Framing; var find = finder;
+            if (find != null) { double t = clock.Elapsed.TotalSeconds; find.Offer(frame, Width, Height, t); framing = guide.Next(find.Latest, framing.Zoom, t); }
+            Shown = framing;
+            if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
+            engine.Apply(frame, Width, Height, Filter);
+            Effects.Apply(frame, Width, Height, clock.Elapsed.TotalSeconds);
+            var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height);
+            Count++;
+            ready(frame);
+            return 0;
+        }
+
+        // Cameras deliver rows bottom first; this turns them the right way up, and mirrors if asked.
+        internal static unsafe void Arrange(IntPtr from, byte[] to, int width, int height, bool bottomUp, bool mirror)
+        {
+            int row = width * 4;
+            for (int y = 0; y < height; y++) Marshal.Copy(from + (bottomUp ? height - 1 - y : y) * row, to, y * row, row);
+            if (!mirror) return;
+            fixed (byte* p = to)
+                for (int y = 0; y < height; y++)
+                    for (uint* l = (uint*)(p + (long)y * row), r = l + width - 1; l < r; l++, r--) { uint t = *l; *l = *r; *r = t; }
+        }
+
+        public void Dispose()
+        {
+            FrameReady = null; if (finder != null) Follow(false);
+            if (graph != null) ((IMediaControl)graph).Stop();
+            if (grabber != null) ((ISampleGrabber)grabber).SetCallback(null, 1);
+            foreach (var o in new[] { source, builder, grabber, sink, graph }) if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o);
+            source = builder = grabber = sink = graph = null;
+        }
+    }
+
+    static class Cameras
+    {
+        public static List<Camera> List(bool withVirtual = false)
+        {
+            var found = new List<Camera>();
+            Guid category = new Guid("860BB310-5D01-11D0-BD3B-00A0C911CE86"), bagId = typeof(IPropertyBag).GUID;
+            IEnumMoniker all;
+            if (((ICreateDevEnum)new DeviceEnumCom()).CreateClassEnumerator(ref category, out all, 0) != 0 || all == null) return found;
+            var one = new IMoniker[1];
+            while (all.Next(1, one, IntPtr.Zero) == 0)
+            {
+                object bag, name = null, path = null;
+                one[0].BindToStorage(null, null, ref bagId, out bag);
+                ((IPropertyBag)bag).Read("FriendlyName", ref name, IntPtr.Zero);
+                // Virtual cameras have no device path and no hardware controls.
+                if (((IPropertyBag)bag).Read("DevicePath", ref path, IntPtr.Zero) != 0 || path == null) { if (!withVirtual) continue; path = "virtual:" + name; }
+                found.Add(new Camera { Id = (string)path, Name = (name as string) ?? "Camera", Moniker = one[0] });
+            }
+            return found;
+        }
+    }
+}
