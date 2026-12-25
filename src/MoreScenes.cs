@@ -213,7 +213,7 @@ namespace Deskside
         }
         void Shockwave(int seed, double age)
         {
-            double x0, y0, s, a; if (!Head(out x0, out y0, out s, out a)) { x0 = w / 2.0; y0 = h * 0.5; } Buffer.BlockCopy(px, 0, copy, 0, px.Length);
+            double x0, y0, s; Around(0.5, out x0, out y0, out s); Buffer.BlockCopy(px, 0, copy, 0, px.Length);
             Parallel.For(0, h, y =>
             {
                 for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
@@ -237,8 +237,54 @@ namespace Deskside
         }
         void FlowerBurst(int seed, double age)
         {
-            string[] tones = { "F48FB1", "FFFFFF", "FFB74D", "BA9BE8", "7FC8F8" };
-            for (int i = 0; i < 70; i++) { double t = age - Rand(seed, i, 0) * 0.35; if (t < 0) continue; double a = Rand(seed, i, 1) * Math.PI * 2, go = (1 - Math.Exp(-t * 2.6)) * (0.18 + Rand(seed, i, 2) * 0.8), s = h * (0.04 + Rand(seed, i, 3) * 0.065) * Math.Min(1, t * 5); Put(art.Get("flower:" + tones[i % 5], h * 0.1), w / 2.0 + Math.Cos(a) * go * h, h * (0.5 + t * t * 0.045) + Math.Sin(a) * go * h * 0.75, s, t * (Rand(seed, i, 4) - 0.5) * 4 + i, Fade(age)); }
+            string[] tones = { "F48FB1", "FFFFFF", "FFB74D", "BA9BE8", "7FC8F8" }; double x0, y0, wide; Around(0.5, out x0, out y0, out wide);
+            for (int i = 0; i < 70; i++) { double t = age - Rand(seed, i, 0) * 0.35; if (t < 0) continue; double a = Rand(seed, i, 1) * Math.PI * 2, go = (1 - Math.Exp(-t * 2.6)) * (0.18 + Rand(seed, i, 2) * 0.8), s = h * (0.04 + Rand(seed, i, 3) * 0.065) * Math.Min(1, t * 5); Put(art.Get("flower:" + tones[i % 5], h * 0.1), x0 + Math.Cos(a) * go * h, y0 + h * t * t * 0.045 + Math.Sin(a) * go * h * 0.75, s, t * (Rand(seed, i, 4) - 0.5) * 4 + i, Fade(age)); }
+        }
+
+        // ---- around the head
+
+        // A lamp lights up over the head.
+        void Idea(int seed, double age)
+        {
+            double x, y, size; Around(0.5, out x, out y, out size); double pop = age < 0.5 ? 1 - Math.Pow(1 - age / 0.5, 3) * Math.Cos(age * 15) : 1, lit = Math.Max(0, Math.Min(1, (age - 0.45) * 6)) * (age < 0.75 && age > 0.62 ? 0.35 : 1), k = Fade(age, 3), bx, by; Above(-1.42 + Math.Sin(age * 2.4) * 0.03, x, y, size, out bx, out by);
+            Glow(bx, by - size * 0.06, size * 1.5, 0xFFDF80, 0.55 * lit * k); for (int i = 0; i < 12; i++) { double a = i * Math.PI / 6 + age * 0.3, near = size * 0.52, far = size * (0.68 + 0.08 * Math.Sin(age * 7 + i * 2)); Beam(bx + Math.Cos(a) * near, by - size * 0.08 + Math.Sin(a) * near, bx + Math.Cos(a) * far, by - size * 0.08 + Math.Sin(a) * far, size * 0.03, 0xFFD45A, 0.9 * lit * k); }
+            Put(art.Get(lit > 0.5 ? "lamp:FFD84A" : "lamp:C9D3DE", size * 0.62), bx, by, size * 0.62 * pop, Math.Sin(age * 2) * 0.05, k);
+        }
+        // Puffs from both ears.
+        void Steam(int seed, double age)
+        {
+            double x, y, size; Around(0.5, out x, out y, out size); double shake = Math.Sin(age * 40) * size * 0.01; var f = Face; double turn = f == null ? 0 : f.Turn, nod = f == null ? 0 : f.Nod, tilt = f == null ? 0 : f.Tilt;
+            foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 26; i++)
+            {
+                double t = (age - i * 0.13) ; if (t < 0 || t > 1.25) continue; double p = t / 1.25, ex, ey, near; Pose.Place(turn, nod, tilt, s * (0.5 + (1 - Math.Exp(-t * 3)) * 0.85), -0.05 - p * p * 0.75 + (Rand(seed, i, s + 1) - 0.5) * 0.3 * p, -0.45, out ex, out ey, out near);
+                Put(art.Get("puff", size * 0.6), x + ex * size + shake, y + ey * size, size * (0.2 + p * 0.7), i * 1.7, 1.3 * (1 - p) * Math.Min(1, t * 12) * Math.Max(0.25, Math.Min(1, 1 + near)));
+            }
+            Glow(x, y, size * 0.75, 0xFF2A10, 0.2 * Math.Min(1, age * 2) * Fade(age));
+        }
+        // The top of the head goes off in light, smoke and stars.
+        void MindBlown(int seed, double age)
+        {
+            double x, y, size, bx, by; Around(0.5, out x, out y, out size); Above(-0.8, x, y, size, out bx, out by); double k = Fade(age);
+            if (age < 0.5) { Glow(bx, by, size * (0.3 + age * 1.2), 0xFFF0B0, age * 1.6); for (int i = 0; i < 10; i++) { double a = Rand(seed, i, 9) * 6.28, d = size * (1 - age * 2) * 0.9; Glow(bx + Math.Cos(a) * d, by + Math.Sin(a) * d, size * 0.07, 0xFFD060, 0.9); } return; }
+            double t0 = age - 0.5; Brighten(Math.Max(0, 0.3 - t0) * 0.9, 0xFFE9C0);
+            for (int i = 0; i < 34; i++) { double t = t0 - Rand(seed, i, 1) * 0.5; if (t < 0) continue; double a = -Math.PI / 2 + (Rand(seed, i, 2) - 0.5) * 2.5, go = (1 - Math.Exp(-t * 2.4)) * size * (0.5 + Rand(seed, i, 3) * 1.4), p = t / 3; if (p > 1) continue; Put(art.Get("puff", size * 0.6), bx + Math.Cos(a) * go, by + Math.Sin(a) * go - t * size * 0.12, size * (0.3 + p * 0.75), i, 0.6 * (1 - p) * (1 - p) * k); if (t < 0.7) Glow(bx + Math.Cos(a) * go * 0.7, by + Math.Sin(a) * go * 0.7, size * 0.3, 0xFF7A22, (0.7 - t) * 0.8); }
+            string[] tones = { "FFD84A", "FF7AB8", "7FC8F8", "9CF09A" };
+            for (int i = 0; i < 40; i++) { double t = t0 - Rand(seed, i, 4) * 0.25; if (t < 0) continue; double a = -Math.PI / 2 + (Rand(seed, i, 5) - 0.5) * 2.7, v = size * (1.6 + Rand(seed, i, 6) * 2.6); Put(art.Get("star", size * 0.2), bx + Math.Cos(a) * v * (1 - Math.Exp(-t * 1.5)), by + Math.Sin(a) * v * (1 - Math.Exp(-t * 1.5)) + t * t * size * 0.55, size * (0.1 + Rand(seed, i, 7) * 0.13), t * 4 + i, k); }
+        }
+        // Lipstick marks land on the cheeks and forehead, and stay on the face as it turns.
+        void Kisses(int seed, double age)
+        {
+            if (!Found()) { Hearts(seed, age); return; } double[] at = { -0.3, 0.16, 0.3, 0.2, 0.08, -0.45, -0.24, -0.36, 0.33, -0.08, -0.12, 0.5 };
+            for (int i = 0; i < 6; i++)
+            {
+                double t = age - 0.15 - i * 0.42; if (t < 0) continue; double big = 0.27 * (t < 0.16 ? 2.3 - t / 0.16 * 1.3 : 1), was = ha, x, y; ha *= Fade(age, 1.6) * Math.Min(1, t * 9); Lay("lips:D9143F", big, at[i * 2], at[i * 2 + 1], Skin); ha = was;
+                for (int j = 0; j < 3; j++) { double p = t / 1.5 - j * 0.12; if (p <= 0 || p >= 1) continue; Spot(at[i * 2] + Math.Sin(p * 6 + i + j * 2) * 0.12 + (j - 1) * 0.12, at[i * 2 + 1] - p * 0.9, Skin(at[i * 2]) + 0.1, out x, out y); double s = hs * 0.15 * Math.Sin(p * Math.PI); if (s > 1) Put(art.Get("heart:F0506E", s), x, y, s, ht + Math.Sin(p * 5) * 0.3, ha * Fade(age) * 0.95); }
+            }
+        }
+        // A spot over the crown of the head, wherever that is when it's turned or leaning.
+        void Above(double v, double x, double y, double size, out double ox, out double oy)
+        {
+            var f = Face; double near, k = f == null ? 0 : f.Alpha; Pose.Place(f == null ? 0 : f.Turn * k, f == null ? 0 : f.Nod * k * 0.6, f == null ? 0 : f.Tilt * k, 0, v, -0.5, out ox, out oy, out near); ox = x + ox * size; oy = y + oy * size;
         }
     }
 }

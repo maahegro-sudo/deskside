@@ -5,8 +5,8 @@ using System.Threading.Tasks;
 
 namespace Deskside
 {
-    // Where the face is in the picture being shown: middle and width as shares of it, its lean, and how solid to draw (0 to 1).
-    class FaceSpot { public double X, Y, Size, Tilt, Alpha; }
+    // Where the face is in the picture being shown: middle and width as shares of it, its lean, how far it is turned to the right and nodding down, and how solid to draw (0 to 1).
+    class FaceSpot { public double X, Y, Size, Tilt, Alpha, Turn, Nod; }
 
     partial class EffectEngine
     {
@@ -199,14 +199,12 @@ namespace Deskside
             var f = Face; x = y = size = alpha = 0; if (f == null || f.Alpha <= 0) return false;
             x = f.X * w; y = f.Y * h; size = f.Size * w; alpha = f.Alpha; return true;
         }
-        void SantaHat(double t) { if (Found()) Wear("hat", 1.55, 0.05, -0.98, Math.Sin(t * 1.3) * 0.015); }
-        void Reindeer(double t)
+        // The head, or the usual place when nobody can be seen, moving smoothly from one to the other.
+        void Around(double height, out double x, out double y, out double size)
         {
-            if (!Found()) return; Wear("antlers", 1.75, 0, -1.03, Math.Sin(t * 1.1) * 0.012);
-            double r = hs * 0.115, x, y; Spot(0, 0.1, out x, out y); Glow(x, y, r * 3.4, 0xFF3020, (0.5 + 0.18 * Math.Sin(t * 2)) * ha); Disc(x, y, r, 0xD9201F, ha); Disc(x + r * 0.1, y + r * 0.14, r * 0.8, 0xEE3A33, ha * 0.6); Disc(x - r * 0.32, y - r * 0.38, r * 0.24, 0xFFFFFF, ha * 0.85);
+            double a; if (!Head(out x, out y, out size, out a)) { x = w / 2.0; y = h * height; size = h * 0.3; return; }
+            x = w / 2.0 + (x - w / 2.0) * a; y = h * height + (y - h * height) * a; size = h * 0.3 + (size - h * 0.3) * a;
         }
-        void Crown(double t) { if (!Found()) return; Wear("crown", 1.02, 0, -0.95); double x, y; for (int i = 0; i < 5; i++) { Spot((i - 2) * 0.23, -0.95 - (i % 2 == 0 ? 0.24 : 0.02), out x, out y); Sparkle(x, y, hs * 0.17, 0xFFFFFF, ha * Math.Pow(Math.Max(0, Math.Sin(t * 1.3 + i * 1.9)), 6)); } }
-
         // ---- nature
 
         void Rain(double t)
@@ -584,7 +582,7 @@ namespace Deskside
 
         void Spotlight(int seed, double age)
         {
-            double x, y, size, a; if (!Head(out x, out y, out size, out a)) { x = w / 2.0; y = h * 0.45; size = h * 0.3; } double k = Math.Min(1, age * 2.5) * Fade(age), sweep = Math.Max(0, 1 - age / 1.2), cx = x + Math.Sin(age * 5) * sweep * w * 0.3, cy = y + size * 0.25, r = Math.Max(size * 1.35, h * 0.3);
+            double x, y, size; Around(0.45, out x, out y, out size); double k = Math.Min(1, age * 2.5) * Fade(age), sweep = Math.Max(0, 1 - age / 1.2), cx = x + Math.Sin(age * 5) * sweep * w * 0.3, cy = y + size * 0.25, r = Math.Max(size * 1.35, h * 0.3);
             Parallel.For(0, h, yy => { for (int xx = 0, i = yy * w * 4; xx < w; xx++, i += 4) { double dx = xx - cx, dy = (yy - cy) * 0.86, d = Math.Sqrt(dx * dx + dy * dy), lit = Math.Min(1, Math.Max(0, (r - d) / (h * 0.07) + 0.5)), beam = yy < cy ? Math.Min(1, Math.Max(0, (r * (0.12 + 0.88 * yy / Math.Max(1, cy)) - Math.Abs(xx - cx * yy / Math.Max(1, cy) - w * 0.5 * (1 - yy / Math.Max(1, cy)))) / (h * 0.06) + 0.5)) * 0.13 : 0; double m = 1 + (0.16 + lit * 0.96 - 1) * k; int add = (int)(beam * 150 * k * (1 - lit)); for (int c = 0; c < 3; c++) px[i + c] = Top((int)(px[i + c] * m) + add); } });
         }
     }

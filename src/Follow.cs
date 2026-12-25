@@ -1,6 +1,7 @@
-// Finds a face with the detector built into Windows and moves the picture to keep it in the middle.
+// Finds a face and moves the picture to keep it in the middle.
 // Everything happens in memory on this PC. It only notices that a face is there, not whose it is, and nothing is saved.
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Windows.Foundation;
@@ -13,11 +14,12 @@ namespace Deskside
     // Looks for faces on its own thread, so the picture never waits for it.
     class FaceFinder : IDisposable
     {
-        public class Face { public double X, Y, Size, Tilt; public double Seen; }   // middle and width as shares of the picture; lean in radians, clockwise; when, in seconds
+        // The middle and width of the face as shares of the picture, however the head is turned; radians: lean clockwise, turned to the right as seen, nodding down; when, in seconds.
+        public class Face { public double X, Y, Size, Tilt, Turn, Nod; public double Seen; }
 
-        const int Across = 480, Fine = 960; const double Every = 0.12;
+        const int Across = 480; const double Every = 0.1;
         readonly AutoResetEvent work = new AutoResetEvent(false); readonly Thread thread;
-        byte[] grey; int width, height; double taken = -1, last = -1; volatile bool busy, closed; bool closer; volatile Face face; volatile string problem;
+        byte[] seen; int width, height; double taken = -1, last = -1; volatile bool busy, closed; volatile Face face; volatile string problem;
 
         public volatile bool Often;   // something is worn, so keep up closely
         public Face Latest { get { return face; } }
@@ -25,47 +27,109 @@ namespace Deskside
 
         public FaceFinder() { thread = new Thread(Look) { IsBackground = true, Name = "Face finder", Priority = ThreadPriority.BelowNormal }; thread.Start(); }
 
-        // Called for every picture; takes a small grey copy when the finder is ready for another.
+        // Called for every picture; takes a copy when the finder is ready for another.
         public void Offer(byte[] px, int w, int h, double t)
         {
-            if (busy || problem != null || t - last < (Often ? Every / 2 : Every)) return;
-            // Someone far away is small, so look closer every other time until the face is large again.
-            closer = !closer && (face == null || t - face.Seen > Every * 3 || face.Size < 0.13);
-            int aw = Math.Min(closer ? Fine : Across, w), ah = Math.Max(1, h * aw / w);
-            if (grey == null || width != aw || height != ah) { grey = new byte[aw * ah]; width = aw; height = ah; }
-            for (int y = 0, o = 0; y < ah; y++)
-            {
-                int row = (y * h / ah) * w;
-                for (int x = 0; x < aw; x++, o++) { int i = (row + x * w / aw) * 4; grey[o] = (byte)((px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8); }
-            }
+            if (busy || problem != null || t - last < (Often ? 0.03 : Every)) return;
+            // Very large pictures are halved first. Faces stay large enough and copying stays quick.
+            int by = w > 1920 ? 2 : 1, W = w / by, H = h / by; if (seen == null || width != W || height != H) { seen = new byte[W * H * 4]; width = W; height = H; }
+            if (by == 1) System.Buffer.BlockCopy(px, 0, seen, 0, seen.Length);
+            else Halve(px, w, seen, W, H);
             last = taken = t; busy = true; work.Set();
         }
+        static unsafe void Halve(byte[] from, int w, byte[] to, int W, int H)
+        {
+            fixed (byte* a = from, b = to) { byte* p = a, q = b; System.Threading.Tasks.Parallel.For(0, H, y => { uint* o = (uint*)(q + (long)y * W * 4), i = (uint*)(p + (long)y * 2 * w * 4); for (int x = 0; x < W; x++) o[x] = i[x * 2]; }); }
+        }
 
-        static T Wait<T>(IAsyncOperation<T> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(2); return op.GetResults(); }
+        internal static T Wait<T>(IAsyncOperation<T> op) { while (op.Status == AsyncStatus.Started) Thread.Sleep(1); return op.GetResults(); }
 
         void Look()
         {
-            try { Detect(); }
-            // Older or trimmed-down versions of Windows don't have the detector.
+            try { FaceModel model = null; try { model = Model(); } catch (Exception) { } if (model != null) using (model) Turned(model); else Upright(); }
+            // Older or trimmed-down versions of Windows have neither way of finding faces.
             catch (Exception e) { problem = "Face tracking isn't available on this PC. (" + e.Message.Trim() + ")"; }
         }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static FaceModel Model() { return new FaceModel(); }
 
-        void Detect()
+        // Follows one person. Close to where the face was, it looks at just that part, which is sharper; every so often, and when the face is gone, it searches everywhere.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Turned(FaceModel model)
         {
-            if (!FaceDetector.IsSupported) { problem = "Face tracking isn't available on this PC."; return; }
-            var detector = Wait(FaceDetector.CreateAsync());
+            var search = new Search(model);
             while (true)
             {
                 work.WaitOne(); if (closed) return;
-                var writer = new DataWriter(); writer.WriteBytes(grey);
-                var picture = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Gray8, width, height);
-                var found = Wait(detector.DetectFacesAsync(picture)).Select(f => new Face {
-                    X = (f.FaceBox.X + f.FaceBox.Width / 2.0) / width, Y = (f.FaceBox.Y + f.FaceBox.Height / 2.0) / height, Size = f.FaceBox.Width / (double)width, Seen = taken }).ToList();
-                ((IDisposable)picture).Dispose(); ((IDisposable)writer).Dispose();
+                var now = search.Next(seen, width, height, taken); if (now != null) face = now;
+                busy = false;
+            }
+        }
+
+        // One person's face from picture to picture. Separate from the thread, so it can be tested on its own.
+        public class Search
+        {
+            readonly FaceModel model; Pose pose; double when = -9, x, y, size, vx, vy; int part;
+            public Search(FaceModel model) { this.model = model; }
+
+            public Face Next(byte[] px, int w, int h, double t)
+            {
+                bool known = pose != null && t - when < 1.5; List<FoundFace> found = null;
+                if (known)
+                {
+                    // Where it should be by now, with room to move.
+                    double dt = Math.Min(0.25, t - when), side = Math.Max(160, size * (3.2 + Math.Min(2, (t - when) * 4))); double cx = x + vx * dt, cy = y + vy * dt;
+                    // The model copes with some lean by itself. Only more than that is set upright first, and not side on, where its doubt about the lean would feed itself.
+                    double lean = Math.Sign(pose.Tilt) * Math.Max(0, Math.Abs(pose.Tilt) - 0.3) * Math.Cos(pose.Turn) * Math.Cos(pose.Turn);
+                    found = model.Look(px, w, h, cx, cy, side, 0.45, lean);
+                }
+                if (found == null || found.Count == 0)
+                {
+                    double all = Math.Max(w, h); int turn = part++;
+                    found = model.Look(px, w, h, w / 2.0, h / 2.0, all, 0.6);
+                    // Nobody? Then also look for someone leaning, or, as far away faces are small, closer at one part of the picture at a time.
+                    if (found.Count == 0 && turn % 2 == 0) { double lean = turn % 4 == 0 ? 0.6 : -0.6; found = model.Look(px, w, h, w / 2.0, h / 2.0, all, 0.65, lean); }
+                    else if (found.Count == 0 && w > FaceModel.Side) { double side = Math.Max(FaceModel.Side * 0.75, Math.Min(w, h) * 0.6); int at = turn / 2 % 6; found = model.Look(px, w, h, side / 2 + (w - side) * (at % 3) / 2, side / 2 + (h - side) * (at < 3 ? 0.25 : 0.9), side, 0.65); }
+                }
+                if (found.Count == 0) return null;
                 // Stay with the same person; otherwise take whoever is closest to the camera.
+                FoundFace pick = known ? found.OrderBy(f => Away(f, t)).First() : found.OrderByDescending(f => f.Width * f.Height * f.Sure).First();
+                if (known && Away(pick, t) > 1.6) return null;
+                var now = Pose.From(pick.X, pick.Y, known ? pose : null); if (now == null) return null;
+                // The points and the box both say how big the face is; one that's far out is a bad look.
+                double tall = pick.Height / 1.32, ratio = now.Size / tall; if (ratio < 0.55 || ratio > 1.8) now.Size = tall; else now.Size = Math.Sqrt(now.Size * tall);
+                double gap = t - when; if (known && gap > 0) { double k = Math.Min(1, gap * 12); vx += ((now.X - x) / gap - vx) * k; vy += ((now.Y - y) / gap - vy) * k; } else vx = vy = 0;
+                pose = now; when = t; x = now.X; y = now.Y; size = now.Size;
+                return new Face { X = now.X / w, Y = now.Y / h, Size = now.Size / w, Tilt = now.Tilt, Turn = now.Turn, Nod = now.Nod, Seen = t };
+            }
+            // How far a face is from where this person was, in face widths, also counting a different size.
+            double Away(FoundFace f, double t)
+            {
+                double dt = Math.Min(0.25, t - when), dx = f.X.Average() - x - vx * dt, dy = f.Y.Average() - y - vy * dt;
+                return Math.Sqrt(dx * dx + dy * dy) / size + Math.Abs(Math.Log(f.Height / 1.32 / size)) * 0.7;
+            }
+        }
+
+        // The detector older versions of Windows have. It only finds faces from the front.
+        void Upright()
+        {
+            if (!FaceDetector.IsSupported) { problem = "Face tracking isn't available on this PC."; return; }
+            var detector = Wait(FaceDetector.CreateAsync()); byte[] grey = null; bool closer = false;
+            while (true)
+            {
+                work.WaitOne(); if (closed) return;
+                // Someone far away is small, so look closer every other time until the face is large again.
+                closer = !closer && (face == null || taken - face.Seen > 0.4 || face.Size < 0.13);
+                int w = Math.Min(closer ? Across * 2 : Across, width), h = Math.Max(1, height * w / width); if (grey == null || grey.Length != w * h) grey = new byte[w * h];
+                for (int y = 0, o = 0; y < h; y++) { int row = (y * height / h) * width; for (int x = 0; x < w; x++, o++) { int i = (row + x * width / w) * 4; grey[o] = (byte)((seen[i] * 29 + seen[i + 1] * 150 + seen[i + 2] * 77) >> 8); } }
+                var writer = new DataWriter(); writer.WriteBytes(grey);
+                var picture = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Gray8, w, h);
+                var found = Wait(detector.DetectFacesAsync(picture)).Select(f => new Face {
+                    X = (f.FaceBox.X + f.FaceBox.Width / 2.0) / w, Y = (f.FaceBox.Y + f.FaceBox.Height / 2.0) / h, Size = f.FaceBox.Width / (double)w, Seen = taken }).ToList();
+                ((IDisposable)picture).Dispose(); ((IDisposable)writer).Dispose();
                 var before = face;
                 Face now = null; if (found.Count > 0) now = before != null && taken - before.Seen < 2 ? found.OrderBy(f => Math.Abs(f.X - before.X) + Math.Abs(f.Y - before.Y)).First() : found.OrderByDescending(f => f.Size).First();
-                if (now != null) { if (Often) now.Tilt = Lean(grey, width, height, now); face = now; }
+                if (now != null) { if (Often) now.Tilt = Lean(grey, w, h, now); face = now; }
                 busy = false;
             }
         }

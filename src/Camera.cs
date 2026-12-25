@@ -118,6 +118,15 @@ namespace Deskside
             return (Lens ? ((IAMCameraControl)Filter).Set(Prop, value, flags) : ((IAMVideoProcAmp)Filter).Set(Prop, value, flags)) == 0;
         }
 
+        // The value the way photographers write it, where webcams have a standard for that; otherwise how far along the scale it is.
+        public string Show(int v)
+        {
+            if (Key == "exposure" && Min >= -20 && Max <= 10) return v < 0 ? "1/" + Math.Round(Math.Pow(2, -v)) + " s" : Math.Pow(2, v) + " s";
+            if (Key == "whitebalance" && Min >= 1000 && Max <= 20000) return v + " K";
+            if (Key == "roll") return v + "\u00B0";
+            return Math.Round((v - Min) * 100.0 / (Max - Min)) + "%";
+        }
+
         public bool Reset() { return Write(Default, CanAuto); }
     }
 
@@ -184,8 +193,10 @@ namespace Deskside
             new object[] { "zoom", "Zoom", "Framing", true, 3 },
             new object[] { "pan", "Pan", "Framing", true, 0 },
             new object[] { "tilt", "Tilt", "Framing", true, 1 },
+            new object[] { "roll", "Roll", "Framing", true, 2 },
             new object[] { "focus", "Focus", "Lens", true, 6 },
             new object[] { "exposure", "Exposure", "Lens", true, 4 },
+            new object[] { "iris", "Iris", "Lens", true, 5 },
             new object[] { "gain", "Gain", "Lens", false, 9 },
             new object[] { "backlight", "Backlight boost", "Lens", false, 8 },
             new object[] { "lowlight", "Low light compensation", "Lens", true, 19, new[] { "Off", "On" } },
@@ -197,6 +208,7 @@ namespace Deskside
             new object[] { "whitebalance", "White balance", "Picture", false, 7 },
             new object[] { "hue", "Hue", "Picture", false, 2 },
             new object[] { "gamma", "Gamma", "Picture", false, 5 },
+            new object[] { "colour", "Colour picture", "Picture", false, 6, new[] { "Off", "On" } },
         };
 
         internal static object Bind(IMoniker moniker)
@@ -278,15 +290,16 @@ namespace Deskside
     class CameraPreview : ISampleGrabberCB, IDisposable
     {
         object graph, builder, source, grabber, sink;
-        readonly FilterEngine engine = new FilterEngine();
+        readonly FilterEngine engine = new FilterEngine(); readonly TuneEngine tuner = new TuneEngine(); double lastPicture;
         byte[] frame, spare; bool bottomUp;
         public int Width, Height;
         public volatile Filter Filter = new Filter();
+        public volatile Tune Tune = new Tune();   // the advanced settings
         public volatile bool Mirror;
         public volatile Framing Framing = new Framing();
         public volatile Framing Shown = new Framing();   // what the last picture used
         public volatile bool LockZoom;                   // keep the zoom when the face is lost
-        volatile FaceFinder finder; Operator guide; volatile bool following; double hatX, hatY, hatSize, hatAlpha, hatTime, hatTilt;
+        volatile FaceFinder finder; Operator guide; volatile bool following;
         public volatile int Count;          // frames so far
         public readonly EffectEngine Effects = new EffectEngine();
         public volatile int Entry;          // which of the shared cameras this webcam is, 0 when it is the only one
@@ -350,15 +363,7 @@ namespace Deskside
             following = on;
         }
 
-        // Where a hat goes in the picture as shown. It glides, so it doesn't shake with every new look at the face.
-        FaceSpot Wear(FaceFinder.Face face, Framing f, double t)
-        {
-            double dt = Math.Min(0.2, t - hatTime); hatTime = t; if (face == null) return null;
-            bool seen = t - face.Seen < 0.9; if (hatAlpha <= 0 && seen) { hatX = face.X; hatY = face.Y; hatSize = face.Size; hatTilt = face.Tilt; }
-            double k = 1 - Math.Exp(-dt * 13), slow = 1 - Math.Exp(-dt * 6); hatX += (face.X - hatX) * k; hatY += (face.Y - hatY) * k; hatSize += (face.Size - hatSize) * slow; hatTilt += (face.Tilt - hatTilt) * slow;
-            hatAlpha = Math.Max(0, Math.Min(1, hatAlpha + (seen ? dt * 5 : -dt * 3)));
-            return new FaceSpot { X = (hatX - f.X) * f.Zoom + 0.5, Y = (hatY - f.Y) * f.Zoom + 0.5, Size = hatSize * f.Zoom, Tilt = hatTilt, Alpha = hatAlpha };
-        }
+        readonly HeadGlide head = new HeadGlide();
 
         public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
 
@@ -369,6 +374,8 @@ namespace Deskside
             var ready = FrameReady;
             if (ready == null || length < frame.Length) return 0;
             Arrange(buffer, frame, Width, Height, bottomUp, Mirror);
+            var tune = Tune; if (tuner.Move(frame, spare, Width, Height, tune)) { var turned = frame; frame = spare; spare = turned; }
+            tuner.Calm(frame, Width, Height, tune.Get("noise"));
             var framing = Framing; bool follow = following, wear = Effects.NeedsFace; double now = clock.Elapsed.TotalSeconds;
             if (follow || wear)
             {
@@ -376,9 +383,10 @@ namespace Deskside
                 finder.Offer(frame, Width, Height, now); if (follow) framing = guide.Next(finder.Latest, framing.Zoom, now, LockZoom);
             }
             else if (finder != null) { finder.Dispose(); finder = null; }
-            Effects.Face = wear ? Wear(finder.Latest, framing, now) : null;
+            Effects.Face = wear ? head.Next(finder.Latest, framing, now, Width / (double)Height) : null;
             Shown = framing;
             if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
+            tuner.Light(frame, Width, Height, tune, now - lastPicture); lastPicture = now;
             engine.Apply(frame, Width, Height, Filter);
             Effects.Apply(frame, Width, Height, now);
             var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height, Entry);

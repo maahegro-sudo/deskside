@@ -45,8 +45,9 @@ namespace Deskside
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
         public List<string> Closed = new List<string>();   // sidebar categories folded away
-        public List<string> Open = new List<string> { "once Party", "filter Everyday", "filter My filters" };   // effect categories folded out
+        public List<string> Open = new List<string> { "once Party", "filter Everyday", "filter My filters", "adjust Light" };   // effect categories folded out
         public Dictionary<string, VideoMode> Quality = new Dictionary<string, VideoMode>();   // per camera
+        public Dictionary<string, Tune> Tunes = new Dictionary<string, Tune>();                // the advanced settings, per camera
         public Dictionary<string, Framing> Framings = new Dictionary<string, Framing>();       // per camera
 
         static string FilePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deskside-settings.json"); } }
@@ -72,7 +73,7 @@ namespace Deskside
         }
 
         // Back to the defaults for the camera. Saved filters, saved looks, shortcuts and the window stay.
-        void Forget() { Using.Clear(); Framings.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; LockZoom = true; }
+        void Forget() { Using.Clear(); Framings.Clear(); Tunes.Clear(); Quality.Clear(); Effects.Clear(); Controls.Clear(); Mirror = FollowFace = false; LockZoom = true; }
 
         // Written beside the old file first, so being cut off halfway can't lose what was saved.
         public void Save()
@@ -182,8 +183,8 @@ namespace Deskside
             main.Children.Add(scroller);
             grid.ColumnDefinitions.Add(new ColumnDefinition()); grid.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(main, 1); grid.Children.Add(sideBorder); grid.Children.Add(main);
-            var all = new DockPanel(); DockPanel.SetDock(noticeBar, Dock.Top); all.Children.Add(noticeBar); all.Children.Add(grid);
-            layers.Children.Add(all); body = all; Content = layers;
+            var all = new DockPanel(); DockPanel.SetDock(updateBar, Dock.Top); all.Children.Add(updateBar); DockPanel.SetDock(noticeBar, Dock.Top); all.Children.Add(noticeBar); all.Children.Add(grid);
+            layers.Children.Add(all); layers.Children.Add(glow); body = all; Content = layers;
             if (settings.FullSize != null && settings.FullSize.Length == 2) fullSize = new Size(settings.FullSize[0], settings.FullSize[1]);
             if (settings.CompactSize != null && settings.CompactSize.Length == 2) compactSize = new Size(settings.CompactSize[0], settings.CompactSize[1]);
             SetCompact(settings.Compact); browsing = true; Arrange();
@@ -356,6 +357,20 @@ namespace Deskside
             Dispatcher.BeginInvoke((Action)delegate { if (newsCard != null) newsCard.BringIntoView(new Rect(0, 0, 1, Math.Max(1, scroller.ViewportHeight - 40))); }, DispatcherPriority.Loaded);
         }
 
+        // While an update waits, the edge of the window glows slowly and a bar offers to restart. Both stay until it's installed.
+        readonly Border updateBar = new Border { Visibility = Visibility.Collapsed, Padding = new Thickness(20, 9, 14, 9), BorderThickness = new Thickness(0, 0, 0, 1) }; readonly TextBlock updateText = Text("", null); readonly Glow glow = new Glow();
+        void OfferUpdate()
+        {
+            if (updateBar.Child == null)
+            {
+                var restart = Button("Restart and update", true, delegate { StartUpdate(true); }); restart.Margin = new Thickness(12, 0, 0, 0); restart.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(restart, Dock.Right);
+                updateText.VerticalAlignment = VerticalAlignment.Center; AutomationProperties.SetLiveSetting(updateText, AutomationLiveSetting.Polite); updateBar.SetResourceReference(Border.BackgroundProperty, "Selected"); updateBar.SetResourceReference(Border.BorderBrushProperty, "Accent");
+                var row = new DockPanel(); row.Children.Add(restart); row.Children.Add(updateText); updateBar.Child = row;
+            }
+            updateText.Text = "Deskside " + ready.Version + (Tried ? " didn't install by itself. Try again here." : !settings.AutoUpdate ? " is ready." : live != null ? " is ready. It installs when you turn your camera off, or right now." : " is ready. Deskside restarts in a moment to install it.");
+            updateBar.Visibility = Visibility.Visible; glow.Start(this);
+        }
+
         readonly DispatcherTimer updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) }, waiting = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         Update ready; bool checking, leaving, installing; int offFor;
         bool Tried { get { return settings.UpdateTried == ready.Version.ToString(); } }   // it didn't take last time, so don't go round in circles
@@ -382,10 +397,11 @@ namespace Deskside
             checking = false; if (tell != null) tell(result);
             if (ready == null || leaving) return;
             bool tried = Tried, own = settings.AutoUpdate && !tried;
-            if (own && live == null) { InstallNow(opening ? 1500 : 4000); return; }
+            OfferUpdate();
+            // Someone looking at the window gets a moment to see what's about to happen.
+            if (own && live == null) { InstallNow(IsVisible && WindowState != WindowState.Minimized ? 8000 : opening ? 1500 : 4000); return; }
             if (own) { offFor = 0; waiting.Start(); }
-            if (isNew && !tried && tray != null) tray.Notify("Deskside " + ready.Version + " is ready", own ? "It installs by itself when you turn your camera off. Click to install it now." : "Click to install it.", delegate { StartUpdate(true); });
-            if (isNew || tell != null) Say(tried ? "Deskside " + ready.Version + " didn't install by itself." : "Deskside " + ready.Version + " is ready." + (settings.AutoUpdate ? " It installs when you turn your camera off, or right now." : ""), delegate { StartUpdate(true); }, "Update now");
+            if (isNew && !tried && tray != null) tray.Notify("Deskside " + ready.Version + " is ready", own ? "It installs by itself when you turn your camera off. Click to install it now." : "Click to restart and update.", delegate { StartUpdate(true); });
         }
 
         // The first time a version opens after Deskside installed it, or someone did.
@@ -403,7 +419,7 @@ namespace Deskside
             if (installing) return; installing = true;
             if (tray != null) tray.Notify("Updating to Deskside " + ready.Version, "Deskside closes, installs the update and opens again by itself.");
             await Task.Delay(pause); installing = false;
-            if (live == null) StartUpdate(true); else { offFor = 0; waiting.Start(); }
+            if (leaving) return; if (live == null) StartUpdate(true); else { offFor = 0; waiting.Start(); OfferUpdate(); }
         }
 
         void StartUpdate(bool reopen)
@@ -760,7 +776,7 @@ namespace Deskside
             var resets = new List<Func<Action>>();   // each resets its part and returns what undoes it
             page.Children.Add(Button("Reset to default settings", false, delegate { ResetCamera(cam, resets, refresh); }));
             ((Button)page.Children[page.Children.Count - 1]).HorizontalAlignment = HorizontalAlignment.Left; ((Button)page.Children[page.Children.Count - 1]).Margin = new Thickness(0, -8, 0, 18);
-            Action stop = PreviewCards(cam, resets);
+            Action advanced; Action stop = PreviewCards(cam, resets, out advanced);
             section = "Adjustments";
 
             if (cam.Controls.Count == 0) Card("No adjustable settings", "This camera doesn't let Windows change its picture.");
@@ -779,14 +795,14 @@ namespace Deskside
                     {
                         int v; bool a;
                         loading = true;
-                        if (c.Read(out v, out a)) { s.Value = v; shown.Text = Percent(c, v); s.IsEnabled = c.CanManual && !a; if (auto != null) auto.IsChecked = a; }
+                        if (c.Read(out v, out a)) { s.Value = v; shown.Text = c.Show(v); s.IsEnabled = c.CanManual && !a; if (auto != null) auto.IsChecked = a; }
                         else { s.IsEnabled = false; shown.Text = "n/a"; }
                         loading = false;
                     };
                     s.ValueChanged += delegate
                     {
                         if (loading) return;
-                        shown.Text = Percent(c, (int)s.Value);
+                        shown.Text = c.Show((int)Math.Round(s.Value));
                         if (!c.Write((int)Math.Round(s.Value), false)) { Say(c.Label + " wasn't accepted by the camera."); read(); }
                         Changed(cam);
                     };
@@ -799,7 +815,7 @@ namespace Deskside
                     card.Children.Add(Row(c.Label, s, shown, auto));
                 }
             }
-            if (cam.Controls.Count > 0) LooksCard(cam, refresh);
+            advanced(); LooksCard(cam, refresh);
             onSlow = delegate { if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed) refresh(); };
             onLeave = delegate { stop(); Keep(); cam.Close(); };
         }
@@ -843,7 +859,7 @@ namespace Deskside
         }
 
         // Preview, filters and the pop-out window. Returns what turns the camera off.
-        Action PreviewCards(Camera cam, List<Func<Action>> resets)
+        Action PreviewCards(Camera cam, List<Func<Action>> resets, out Action advanced)
         {
             section = "Video";
             var view = Card("Preview", null);
@@ -855,6 +871,9 @@ namespace Deskside
             // Holds the focus for the arrow keys; unlike a plain border, screen readers can see it.
             var stand = new UserControl { Content = frame, Focusable = false }; stand.SetResourceReference(FocusVisualStyleProperty, "Focus"); view.Children.Add(stand);
 
+            Tune tune; if (!settings.Tunes.TryGetValue(cam.Id, out tune)) tune = new Tune();
+            // The picture with thin lines over it, in thirds, for lining things up. Only seen here.
+            var thirds = new Image { Stretch = Stretch.Uniform, IsHitTestVisible = false, Visibility = Visibility.Collapsed }; var seen = new Grid(); seen.Children.Add(picture); seen.Children.Add(thirds);
             Filter filter; if (!settings.Using.TryGetValue(cam.Id, out filter)) filter = new Filter();
             Framing framing; framing = settings.Framings.TryGetValue(cam.Id, out framing) && framing != null ? framing.Checked() : new Framing();
             var modes = cam.Modes(); VideoMode quality; settings.Quality.TryGetValue(cam.Id, out quality);
@@ -957,7 +976,7 @@ namespace Deskside
                 DropAside();   // one camera at a time
                 try
                 {
-                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing, LockZoom = settings.LockZoom, Entry = EntryOf(cam.Id) };
+                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Tune = tune, Framing = framing, LockZoom = settings.LockZoom, Entry = EntryOf(cam.Id) };
                     preview = p; p.Effects.On = settings.Effects.ToArray();
                     var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
@@ -968,7 +987,7 @@ namespace Deskside
                         Buffer.BlockCopy(pixels, 0, shown, 0, shown.Length);
                         Dispatcher.BeginInvoke((Action)delegate { b.WritePixels(new Int32Rect(0, 0, p.Width, p.Height), shown, p.Width * 4, 0); System.Threading.Interlocked.Exchange(ref busy, 0); });
                     };
-                    picture.Source = b; frame.Child = picture; if (popped != null) popped.Source = b;
+                    picture.Source = b; thirds.Source = Thirds(p.Width, p.Height); frame.Child = seen; if (popped != null) popped.Source = b;
                     if (settings.FollowFace) track(true);
                     p.Run(); counted = 0; slowFor = 0; since.Restart(); meter.Start(); toggle.Content = "Turn off preview"; ready(true);
                     live = p; liveId = "cam:" + cam.Id; end = stop; beganFor = null; EffectKeys(settings.EffectShortcuts);
@@ -1111,7 +1130,7 @@ namespace Deskside
             var card = Card("Filters", "Filters show here, in the pop-out window and in Deskside Camera. An app that uses the webcam directly still gets the plain picture.");
             var chips = new StackPanel { Tag = "full" }; card.Children.Add(chips);
             var rows = new StackPanel { Tag = "compact" }; card.Children.Add(rows);   // the same filters as a list
-            var sliders = new List<Action>(); Action fill = null;
+            var sliders = new List<Action>(); var folded = new List<Action>(); Action fill = null;
             Action<Filter> use = delegate(Filter f)
             {
                 filter = f; if (preview != null) preview.Filter = f;
@@ -1119,8 +1138,9 @@ namespace Deskside
             };
             fill = delegate
             {
+                foreach (var a in folded) a();
                 chips.Children.Clear(); rows.Children.Clear(); var folds = new List<Action>(); Action refold = delegate { foreach (var a in folds) a(); };
-                foreach (var set in new[] { new { Name = "Everyday", All = Filter.BuiltIn.AsEnumerable() }, new { Name = "Christmas", All = Filter.Christmas.AsEnumerable() }, new { Name = "My filters", All = settings.Filters.OrderBy(p => p.Key).AsEnumerable() } })
+                foreach (var set in Filter.Sets.Select(x => new { Name = x.Key, All = x.Value.AsEnumerable() }).Concat(new[] { new { Name = "My filters", All = settings.Filters.OrderBy(p => p.Key).AsEnumerable() } }))
                 {
                   if (!set.All.Any()) continue;
                   var plain = new Filter(); var all = set.All.Where(x => !x.Value.Same(plain)).ToList(); Func<int> used = delegate { return all.Any(x => x.Value.Same(filter)) ? 1 : 0; };
@@ -1154,9 +1174,10 @@ namespace Deskside
             mirror.Click += delegate { settings.Mirror = mirror.IsChecked == true; if (preview != null) preview.Mirror = settings.Mirror; Try(settings.Save); };
             card.Children.Add(mirror);
 
+            var hand = Text("Adjust it yourself", null); hand.FontWeight = FontWeights.SemiBold; hand.Margin = new Thickness(0, 10, 0, 4); card.Children.Add(hand);
             foreach (var group in Filter.All.GroupBy(x => x.Group))
             {
-                var h = Text(group.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 2); card.Children.Add(h);
+                var inside = new StackPanel { Margin = new Thickness(4, 2, 0, 8) }; var here = group.ToList(); folded.Add(Menu(card, inside, "adjust " + group.Key, group.Key, here.Count, " sliders", delegate { return here.Count(x => filter.Get(x.Key) != 0); }, null));
                 foreach (var each in group)
                 {
                     var x = each; bool loading = false;
@@ -1168,7 +1189,7 @@ namespace Deskside
                         shown.Text = ((int)Math.Round(s.Value)).ToString();
                         use(filter.With(x.Key, (int)Math.Round(s.Value))); fill();
                     };
-                    read(); sliders.Add(read); card.Children.Add(Row(x.Label, s, shown, null));
+                    read(); sliders.Add(read); inside.Children.Add(Row(x.Label, s, shown, null));
                 }
             }
             var box = new TextBox { Width = 180, MaxLength = 40, Margin = new Thickness(0, 0, 8, 8) }; AutomationProperties.SetName(box, "Name for this filter");
@@ -1193,6 +1214,20 @@ namespace Deskside
                 if (size != null) pick(size);
                 Try(settings.Save);
             };
+            // ---- advanced settings, worked out on this PC, so any webcam has them
+            var tuned = new List<Action>();
+            Action<Tune> retune = delegate(Tune t)
+            {
+                tune = t; if (preview != null) preview.Tune = t; settings.Tunes[cam.Id] = t; saveSoon.Stop(); saveSoon.Start();
+                thirds.Visibility = t.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed; foreach (var a in tuned) a();
+            };
+            thirds.Visibility = tune.Get("grid") > 0 ? Visibility.Visible : Visibility.Collapsed; tuneNow = delegate { return tune; }; tuneTo = retune;
+            advanced = delegate { AdvancedCard(delegate { return tune; }, retune, tuned); };
+
+            resets.Add(delegate
+            {
+                var t = tune; retune(new Tune()); return delegate { retune(t); };
+            });
             resets.Add(delegate
             {
                 var f = filter; var place = framing; bool flipped = settings.Mirror, following = settings.FollowFace; var size = quality; var on = settings.Effects.ToList(); bool held = settings.LockZoom;
@@ -1202,11 +1237,67 @@ namespace Deskside
             return stop;
         }
 
-        static string Percent(CameraControl c, int v) { return Math.Round((v - c.Min) * 100.0 / (c.Max - c.Min)) + "%"; }
+        static ImageSource Thirds(int w, int h)
+        {
+            var g = new DrawingGroup(); g.Children.Add(new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, w, h)))); double thick = h / 480.0; var lines = new GeometryGroup();
+            for (int i = 1; i < 3; i++) { lines.Children.Add(new LineGeometry(new Point(w * i / 3.0, 0), new Point(w * i / 3.0, h))); lines.Children.Add(new LineGeometry(new Point(0, h * i / 3.0), new Point(w, h * i / 3.0))); }
+            g.Children.Add(new GeometryDrawing(null, new Pen(new SolidColorBrush(Color.FromArgb(110, 0, 0, 0)), thick * 2.4), lines)); g.Children.Add(new GeometryDrawing(null, new Pen(new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)), thick), lines));
+            g.ClipGeometry = new RectangleGeometry(new Rect(0, 0, w, h)); var image = new DrawingImage(g); image.Freeze(); return image;
+        }
+
+        Func<Tune> tuneNow; Action<Tune> tuneTo;
+
+        void AdvancedCard(Func<Tune> now, Action<Tune> set, List<Action> refreshers)
+        {
+            var card = Card("Advanced", "Deskside does these itself, so they work with every webcam. They show in the preview and in Deskside Camera.");
+            var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) }; card.Children.Add(quick);
+            Action presets = delegate
+            {
+                quick.Children.Clear();
+                foreach (var each in Tune.Ready)
+                {
+                    // The quick set-ups leave how the camera is mounted, and the lines, as they are.
+                    var one = each; var t = new Tune(); foreach (var a in now().Amounts) if (a.Key == "straighten" || a.Key == "rotate" || a.Key == "shape" || a.Key == "grid") t.Amounts[a.Key] = a.Value; foreach (var a in one.Value.Amounts) t.Amounts[a.Key] = a.Value;
+                    bool on = t.Same(now()); var b = Button(one.Key, on, delegate { set(t); }); AutomationProperties.SetName(b, "Quick set-up " + one.Key + (on ? ", selected" : "")); quick.Children.Add(b);
+                }
+            };
+            presets(); refreshers.Add(presets);
+            var light = Fold(card, "Light and detail", refreshers, now, "autolight", "shadows", "highlights", "noise", "sharpen");
+            light.Children.Add(Switch("Even out the light by itself", "autolight", now, set, refreshers));
+            foreach (var x in new[] { new[] { "shadows", "Brighten dark areas" }, new[] { "highlights", "Rescue bright areas" }, new[] { "noise", "Less noise" }, new[] { "sharpen", "Sharpen" } }) light.Children.Add(Amount(x[1], x[0], 0, 100, v => v.ToString(), now, set, refreshers));
+            light.Children.Add(Text("Less noise calms the flicker webcams have in dim rooms. Very high settings can leave a faint trail behind quick movement.", "Quiet"));
+            var place = Fold(card, "Lens and position", refreshers, now, "straighten", "bend", "rotate", "shape", "grid");
+            place.Children.Add(Amount("Straighten", "straighten", -40, 40, v => (v / 2.0).ToString("0.#") + "\u00B0", now, set, refreshers));
+            place.Children.Add(Amount("Fix bent edges", "bend", 0, 100, v => v.ToString(), now, set, refreshers));
+            place.Children.Add(Options("Turn the picture", "rotate", Tune.Turns, now, set, refreshers)); place.Children.Add(Options("Shape", "shape", Tune.Shapes, now, set, refreshers));
+            place.Children.Add(Switch("Show lines in the preview", "grid", now, set, refreshers));
+            place.Children.Add(Text("Fix bent edges is for wide-angle webcams, where straight lines curve. The lines only show here, never in your calls.", "Quiet"));
+        }
+        StackPanel Fold(StackPanel card, string name, List<Action> refreshers, Func<Tune> now, params string[] keys) { var inside = new StackPanel { Margin = new Thickness(4, 2, 0, 8) }; refreshers.Add(Menu(card, inside, "advanced " + name, name, keys.Length, " settings", delegate { return keys.Count(k => now().Get(k) != 0); }, null)); return inside; }
+        UIElement Switch(string label, string key, Func<Tune> now, Action<Tune> set, List<Action> refreshers)
+        {
+            var on = new CheckBox { Content = label, Margin = new Thickness(0, 6, 0, 6) }; Action read = delegate { on.IsChecked = now().Get(key) > 0; }; read(); refreshers.Add(read); on.Click += delegate { set(now().With(key, on.IsChecked == true ? 1 : 0)); }; return on;
+        }
+        UIElement Amount(string label, string key, int min, int max, Func<int, string> show, Func<Tune> now, Action<Tune> set, List<Action> refreshers)
+        {
+            bool loading = false; var s = new Slider { Minimum = min, Maximum = max, SmallChange = 1, LargeChange = 10 }; var shown = Text("", "Quiet");
+            Action read = delegate { loading = true; int v = now().Get(key); if ((int)Math.Round(s.Value) != v) s.Value = v; shown.Text = show(v); loading = false; }; read(); refreshers.Add(read);
+            s.ValueChanged += delegate { if (!loading) set(now().With(key, (int)Math.Round(s.Value))); }; return Row(label, s, shown, null);
+        }
+        UIElement Options(string label, string key, string[] names, Func<Tune> now, Action<Tune> set, List<Action> refreshers)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), MinHeight = 30 }; var options = new WrapPanel(); DockPanel.SetDock(options, Dock.Right); row.Children.Add(options); var l = Text(label, null); l.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(l); int was = -1;
+            Action read = delegate
+            {
+                int v = now().Get(key); if (v == was) return; was = v; options.Children.Clear();
+                for (int i = 0; i < names.Length; i++) { int value = i; var b = Button(names[i], i == v, delegate { set(now().With(key, value)); }); b.Margin = new Thickness(6, 0, 0, 4); b.Padding = new Thickness(11, 6, 11, 6); AutomationProperties.SetName(b, label + " " + names[i] + (i == v ? ", selected" : "")); options.Children.Add(b); }
+            };
+            read(); refreshers.Add(read); return row;
+        }
 
         void LooksCard(Camera cam, Action refresh)
         {
-            var card = Card("Saved looks", "Keep a set of camera settings and switch back to it in one click.");
+            var card = Card("Saved looks", "Keep a set of camera settings, the advanced ones included, and switch back to it in one click.");
             var list = new WrapPanel(); card.Children.Add(list);
             Dictionary<string, Dictionary<string, object>> looks;
             if (!settings.Looks.TryGetValue(cam.Id, out looks)) looks = new Dictionary<string, Dictionary<string, object>>();
@@ -1217,7 +1308,7 @@ namespace Deskside
                 foreach (string each in looks.Keys.ToList())
                 {
                     string name = each;
-                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); refresh(); Changed(cam); }); use.Margin = new Thickness(0, 0, 2, 8);
+                    var use = Button(name, false, delegate { ApplyLook(cam, looks[name]); Tune t = LookTune(looks[name]); if (t != null) tuneTo(t); refresh(); Changed(cam); }); use.Margin = new Thickness(0, 0, 2, 8);
                     var remove = Button("\u00D7", false, delegate { looks.Remove(name); Try(settings.Save); fill(); });
                     remove.Padding = new Thickness(9, 7, 9, 7); remove.Margin = new Thickness(0, 0, 12, 8);
                     remove.ToolTip = "Delete " + name; AutomationProperties.SetName(remove, "Delete " + name);
@@ -1233,11 +1324,19 @@ namespace Deskside
             {
                 string name = box.Text.Trim();
                 if (name == "") { Say("Give the look a name first, such as Daytime."); box.Focus(); return; }
-                looks[name] = cam.Snapshot(); settings.Looks[cam.Id] = looks;
+                var look = cam.Snapshot(); look["tune."] = new object[] { 0, false }; foreach (var a in tuneNow().Amounts) look["tune." + a.Key] = new object[] { a.Value, false }; looks[name] = look; settings.Looks[cam.Id] = looks;
                 Try(settings.Save); box.Clear(); fill();
             }));
             row.Children.Add(Button("Reset lens and picture only", false, delegate { foreach (var c in cam.Controls) c.Reset(); refresh(); Changed(cam); }));
             card.Children.Add(row);
+        }
+
+        // The advanced settings kept in a look. Looks from before there were any leave them alone.
+        internal static Tune LookTune(Dictionary<string, object> look)
+        {
+            if (!look.ContainsKey("tune.")) return null; var t = new Tune();
+            foreach (var p in look) if (p.Key.StartsWith("tune.") && p.Key.Length > 5) t.Amounts[p.Key.Substring(5)] = Convert.ToInt32(((IEnumerable)p.Value).Cast<object>().First());
+            return t;
         }
 
         internal static void ApplyLook(Camera cam, Dictionary<string, object> look)
@@ -1569,9 +1668,9 @@ namespace Deskside
                 foreach (var x in Filter.All) foreach (int v in new[] { x.Min, x.Max })
                 {
                     if (v == 0) continue;
-                    var start = new Filter(); if (x.Key == "hue") start = start.With("wash", 80);
+                    string needs = x.Key == "hue" ? "wash" : x.Key == "shadehue" ? "shadetone" : x.Key == "lighthue" ? "lighttone" : null; var start = new Filter(); if (needs != null) start = start.With(needs, 80);
                     var a = (byte[])card.Clone(); engine.Apply(a, w, h, start);
-                    var b = (byte[])card.Clone(); engine.Apply(b, w, h, start.With(x.Key, x.Key == "hue" ? 180 : v));
+                    var b = (byte[])card.Clone(); engine.Apply(b, w, h, start.With(x.Key, needs != null ? 180 : v));
                     if (a.SequenceEqual(b)) return x.Key + " " + v + " did nothing";
                 }
                 return null;
@@ -1621,6 +1720,48 @@ namespace Deskside
                 var json = new JavaScriptSerializer(); var s = new Settings(); s.Framings["c"] = new Framing().ZoomTo(2).Drag(0.1, 0); s.Quality["c"] = new VideoMode { Width = 1920, Height = 1080, Fps = 30 };
                 var b = json.Deserialize<Settings>(json.Serialize(s)); return b.Framings["c"].X == s.Framings["c"].X && b.Quality["c"].Same(s.Quality["c"]) ? null : "lost";
             });
+            check("advanced settings and looks survive saving", delegate
+            {
+                var json = new JavaScriptSerializer(); var s = new Settings(); s.Tunes["c"] = Tune.Ready[1].Value.With("rotate", 2); var b = json.Deserialize<Settings>(json.Serialize(s)); if (!b.Tunes["c"].Same(s.Tunes["c"])) return "lost";
+                var look = new Dictionary<string, object> { { "tune.", new object[] { 0, false } }, { "tune.noise", new object[] { 40, false } } }; look = (Dictionary<string, object>)json.Deserialize<Dictionary<string, Dictionary<string, object>>>(json.Serialize(new Dictionary<string, object> { { "a", look } }))["a"];
+                return MainWindow.LookTune(look).Get("noise") == 40 && MainWindow.LookTune(new Dictionary<string, object>()) == null ? null : "look lost";
+            });
+            check("advanced: off leaves the picture untouched", delegate
+            {
+                var t = new TuneEngine(); var p = (byte[])card.Clone(); if (t.Move(p, to, w, h, new Tune())) return "moved"; t.Calm(p, w, h, 0); t.Light(p, w, h, new Tune(), 0.03); return p.SequenceEqual(card) ? null : "changed";
+            });
+            check("advanced: turning upside down twice gives the picture back", delegate
+            {
+                var t = new TuneEngine(); var half = new Tune().With("rotate", 2); var once = new byte[card.Length]; t.Move(card, once, w, h, half); if (Math.Abs(once[(10 * w + 10) * 4] - card[((h - 11) * w + w - 11) * 4]) > 2) return "not upside down"; t.Move(once, to, w, h, half);
+                for (int y = 2; y < h - 2; y += 7) for (int x = 2; x < w - 2; x += 7) for (int c = 0; c < 3; c++) if (Math.Abs(to[(y * w + x) * 4 + c] - card[(y * w + x) * 4 + c]) > 3) return "differs at " + x + ", " + y; return null;
+            });
+            check("advanced: straightening leaves no empty corners, shapes leave black bars", delegate
+            {
+                var white = new byte[card.Length]; for (int i = 0; i < white.Length; i++) white[i] = 255; var t = new TuneEngine();
+                foreach (int lean in new[] { -40, -7, 13, 40 }) foreach (int turn in new[] { 0, 2 }) { t.Move(white, to, w, h, new Tune().With("straighten", lean).With("rotate", turn).With("bend", 60)); for (int i = 0; i < to.Length; i += 4) if (to[i] < 250) return "empty at " + i / 4 % w + ", " + i / 4 / w; }
+                t.Move(white, to, w, h, new Tune().With("shape", 2)); int lit = 0; for (int x = 0; x < w; x++) if (to[(h / 2 * w + x) * 4] > 128) lit++; if (Math.Abs(lit - h) > 2) return "square is " + lit + " wide";
+                t.Move(white, to, w, h, new Tune().With("rotate", 1)); lit = 0; for (int x = 0; x < w; x++) if (to[(h / 2 * w + x) * 4] > 128) lit++; return Math.Abs(lit - h * h / (double)w) < 3 ? null : "on its side it is " + lit + " wide";
+            });
+            check("advanced: less noise calms a still picture and doesn't smear movement", delegate
+            {
+                var t = new TuneEngine(); var rnd = new Random(4); var p = new byte[card.Length]; double sum = 0;
+                for (int n = 0; n < 12; n++) { for (int i = 0; i < p.Length; i++) p[i] = (byte)(120 + rnd.Next(-9, 10)); t.Calm(p, w, h, 60); } for (int i = 0; i < p.Length; i += 41) sum += Math.Abs(p[i] - 120); double left = sum / (p.Length / 41);
+                for (int i = 0; i < p.Length; i++) p[i] = 200; t.Calm(p, w, h, 100); return left > 3 ? "still " + left.ToString("0.0") + " of 4.7" : p[4000] < 198 ? "smeared" : null;
+            });
+            check("advanced: evens out dark and bright pictures", delegate
+            {
+                foreach (int level in new[] { 45, 215 }) { var t = new TuneEngine(); var p = new byte[card.Length]; for (int n = 0; n < 90; n++) { if (n == 0 || n > 86) for (int i = 0; i < p.Length; i++) p[i] = (byte)level; if (n > 86) t.Light(p, w, h, new Tune().With("autolight", 1), 0.2); else if (n % 3 == 0) { var small = new byte[160 * 90 * 4]; for (int i = 0; i < small.Length; i++) small[i] = (byte)level; t.Light(small, 160, 90, new Tune().With("autolight", 1), 0.2); } } if (level < 100 ? p[0] < 75 : p[0] > 208) return level + " became " + p[0]; } return null;
+            });
+            check("worn effects keep up with a moving head and rest on a still one", delegate
+            {
+                var g = new HeadGlide(); var f = new Framing(); var rnd = new Random(7); FaceFinder.Face face = null; double worst = 0, wobble = 0; FaceSpot last = null;
+                for (int i = 0; i < 300; i++)
+                {
+                    double t = 1 + i / 30.0, s = Math.Floor(t * 10) / 10, at = s < 6 ? 0.5 : 0.5 + 0.18 * Math.Sin((s - 6) * 2.2); if (face == null || face.Seen != s) face = new FaceFinder.Face { X = at + (rnd.NextDouble() - 0.5) * 0.004, Y = 0.5, Size = 0.2, Turn = s < 6 ? 0 : 0.9, Seen = s };
+                    var spot = g.Next(face, f, t, 16 / 9.0); double real = t < 6 ? 0.5 : 0.5 + 0.18 * Math.Sin((t - 6) * 2.2); if (t > 7) worst = Math.Max(worst, Math.Abs(spot.X - real) / 0.2); if (t > 3 && t < 5.9) wobble = Math.Max(wobble, Math.Abs(spot.X - last.X) / 0.2); last = spot;
+                }
+                return worst > 0.3 ? "trails by " + worst.ToString("0.00") + " of a face" : wobble > 0.012 ? "wobbles " + wobble.ToString("0.000") : Math.Abs(last.Turn - 0.9) > 0.05 ? "doesn't turn" : null;
+            });
             // Someone walks from arm's length to the back of the room and returns.
             check("zoom lock: the face keeps its size while moving away and back", delegate
             {
@@ -1640,14 +1781,15 @@ namespace Deskside
                 return Math.Abs(a.Zoom - b.Zoom) < 0.05 && Math.Abs(a.X - b.X) < 0.02 ? null : a.Zoom + " became " + b.Zoom;
             });
             // The heaviest everyday mix at 1080p has to fit in the 33 ms between pictures.
-            foreach (string each in new[] { "", "Kaleidoscope", "Old TV" })
+            foreach (string each in new[] { "", "Kaleidoscope", "Old TV", "everything advanced" })
             {
                 string name = each; double ms = 0;
                 check("1080p mirrored, zoomed, filtered" + (name == "" ? "" : " with " + name) + " keeps up", delegate
                 {
-                    var pin = GCHandle.Alloc(card, GCHandleType.Pinned); var engine = new FilterEngine(); var fx = new EffectEngine(); if (name != "") fx.On = new[] { name };
+                    var pin = GCHandle.Alloc(card, GCHandleType.Pinned); var engine = new FilterEngine(); var fx = new EffectEngine(); if (name != "" && !name.StartsWith("every")) fx.On = new[] { name };
+                    var tuner = new TuneEngine(); var tune = new Tune(); if (name.StartsWith("every")) tune = tune.With("straighten", 9).With("bend", 30).With("autolight", 1).With("noise", 60).With("shadows", 30).With("sharpen", 30); var b = new byte[card.Length];
                     var a = new byte[card.Length]; var f = new Framing().ZoomTo(1.7); var clock = new System.Diagnostics.Stopwatch();
-                    try { for (int i = 0; i < 33; i++) { if (i == 3) clock.Restart(); CameraPreview.Arrange(pin.AddrOfPinnedObject(), a, w, h, true, true); f.Apply(a, to, w, h); engine.Apply(to, w, h, Filter.BuiltIn[1].Value); fx.Apply(to, w, h, i / 30.0); } }
+                    try { for (int i = 0; i < 33; i++) { if (i == 3) clock.Restart(); CameraPreview.Arrange(pin.AddrOfPinnedObject(), a, w, h, true, true); var from = tuner.Move(a, b, w, h, tune) ? b : a; tuner.Calm(from, w, h, tune.Get("noise")); f.Apply(from, to, w, h); tuner.Light(to, w, h, tune, 0.033); engine.Apply(to, w, h, Filter.Ready.First(x => x.Key == "Studio light").Value); fx.Apply(to, w, h, i / 30.0); } }
                     finally { pin.Free(); }
                     ms = clock.Elapsed.TotalMilliseconds / 30; return ms < 33 ? null : "too slow";
                 });
@@ -1662,6 +1804,15 @@ namespace Deskside
             const int w = 1280, h = 720; var card = TestCard(w, h);
             check("every special effect is in one menu", delegate { return EffectEngine.BurstGroups.SelectMany(g => g.Value).OrderBy(n => n).SequenceEqual(EffectEngine.Bursts.OrderBy(n => n)) ? null : "missing or twice"; });
             check("every effect has its drawing", delegate { var e = new EffectEngine(); return EffectEngine.Lasting.Concat(EffectEngine.Bursts).FirstOrDefault(n => !e.Draws(n)); });
+            check("everything worn draws from every side", delegate
+            {
+                foreach (string name in EffectEngine.Lasting) foreach (double turn in new[] { -1.4, -0.7, 0.7, 1.4 })
+                {
+                    var plain = new EffectEngine { Face = new FaceSpot { X = 0.5, Y = 0.5, Size = 0.2, Alpha = 1, Turn = turn, Tilt = 0.2, Nod = 0.1 }, On = new[] { name } }; if (!plain.NeedsFace) break;
+                    var p = (byte[])card.Clone(); plain.Apply(p, w, h, 1); plain.Apply(p, w, h, 1.1); if (p.SequenceEqual(card)) return name + " vanishes at " + turn;
+                }
+                return null;
+            });
             check("no effects leaves the picture untouched", delegate { var p = (byte[])card.Clone(); new EffectEngine().Apply(p, w, h, 1); return p.SequenceEqual(card) ? null : "changed"; });
             foreach (var each in EffectEngine.Lasting.Concat(EffectEngine.Bursts))
             {

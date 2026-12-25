@@ -44,6 +44,10 @@ namespace Deskside
                 case "tongue": return 130;
                 case "snout": return 74;
                 case "carrot": return 40;
+                case "capside": return 50;
+                case "phoneside": return 260;
+                case "lamp": return 150;
+                case "lips": return 62;
                 default: return 100;
             }
         }
@@ -252,6 +256,36 @@ namespace Deskside
                     Both(g, delegate { Blend(g, 0xF24B3E, 0x5E0A0C, 200, 14, 44, 22, 46, 42, 40, 44, 18, 44.6f, 10, 43, 4, 39, 1, 40, 14, 32, 24, 18, 28, 12, 30, 11, 40, 14, 44); using (var p = Round(C(0x3E0506, 170), 1.2f)) { g.DrawBezier(p, 20, 28, 22, 34, 22, 38, 21, 44); g.DrawBezier(p, 28, 25, 31, 30, 33, 35, 32, 41); g.DrawBezier(p, 35, 18, 38, 22, 41, 26, 41, 30); } }); break;
                 case "horn":
                     Blend(g, 0xFFF3FA, 0xD79BE8, 0, 50, 2, 64, 70, 78, 140, 90, 196, 74, 210, 26, 210, 10, 196, 22, 140, 36, 70, 50, 2); using (var path = Curve(new float[] { 50, 2, 64, 70, 78, 140, 90, 196, 74, 210, 26, 210, 10, 196, 22, 140, 36, 70, 50, 2 })) { g.SetClip(path); int[] pearl = { 0xFF9ECF, 0xFFD98A, 0x8FE3FF, 0xC7A2FF }; for (int i = 0; i < 9; i++) using (var p = Round(C(pearl[i % 4], 230), 8)) g.DrawBezier(p, -10, 48 + i * 23, 30, 60 + i * 23, 70, 48 + i * 21, 110, 20 + i * 22); g.ResetClip(); } break;
+                // ---- from the side, facing right
+                case "capside":
+                    Blend(g, Shade(colour, 0.25), Shade(colour, -0.42), 35, 1, 42, 1, 24, 10, 8, 30, 2, 50, 6, 60, 20, 63, 38, 62, 43, 40, 46, 16, 46, 1, 42);
+                    using (var p = Round(C(Shade(colour, -0.5), 150), 1)) { g.DrawBezier(p, 31, 3, 24, 14, 22, 30, 23, 45); g.DrawBezier(p, 31, 3, 46, 10, 52, 26, 53, 44); } Oval(g, C(Shade(colour, -0.2)), 31, 3, 4, 1.8f);
+                    Blend(g, Shade(colour, -0.05), Shade(colour, -0.6), 90, 56, 36, 68, 35, 84, 38, 97, 44, 99, 47, 92, 48, 76, 46, 56, 46, 52, 44, 56, 36); using (var p = Round(C(Shade(colour, 0.45), 140), 0.9f)) g.DrawBezier(p, 60, 37, 72, 36, 86, 39, 97, 45);
+                    break;
+                case "phoneside":
+                    using (var p = Round(C(0x0F1116), 17)) g.DrawLine(p, 50, 10, 50, 190); using (var p = Round(C(0x3C424F), 11)) g.DrawLine(p, 50, 10, 50, 190); using (var p = Round(C(0x8892A6, 170), 2)) g.DrawLine(p, 47, 10, 47, 182);
+                    Oval(g, C(0x101217), 50, 210, 43, 49); using (var path = new GraphicsPath()) { path.AddEllipse(13, 167, 74, 86); using (var b = new LinearGradientBrush(new Rectangle(12, 166, 76, 88), C(Shade(colour, 0.35)), C(Shade(colour, -0.45)), 60f)) g.FillPath(b, path); }
+                    using (var p = Round(C(Shade(colour, -0.55), 190), 2.4f)) g.DrawEllipse(p, 28, 184, 44, 52); Soft(g, C(0xFFFFFF, 120), 36, 188, 20, 18); break;
+                case "wigside":
+                    var side = new Random(5); int[] shades = { 0xF2545B, 0xF7B538, 0x3BB273, 0x3A86FF, 0xB15EFF };
+                    for (int i = 0; i < 230; i++) { double a = Math.PI * (0.62 + side.NextDouble() * 1.13), d = 8 + Math.Sqrt(side.NextDouble()) * 35; if (a > Math.PI * 1.45) d = 27 + side.NextDouble() * 15; float x = 50 + (float)(Math.Cos(a) * d * 1.02), y = 50 + (float)(Math.Sin(a) * d); Ball(g, x, y, 5.4f + (float)side.NextDouble() * 3, shades[Math.Max(0, Math.Min(4, (int)((a / Math.PI - 0.62) * 4.5)))]); }
+                    break;
+                // ---- for the special effects
+                case "lamp":
+                    Soft(g, C(0xFFFFFF, 90), 50, 50, 50, 50); Blend(g, Shade(colour, 0.65), Shade(colour, -0.1), 60, 50, 3, 74, 9, 90, 28, 91, 50, 80, 72, 70, 88, 67, 106, 33, 106, 30, 88, 20, 72, 9, 50, 10, 28, 26, 9, 50, 3);
+                    using (var p = Round(C(Shade(colour, -0.35)), 2.6f)) { g.DrawBezier(p, 40, 104, 40, 80, 30, 66, 34, 54); g.DrawBezier(p, 60, 104, 60, 80, 70, 66, 66, 54); g.DrawBezier(p, 34, 54, 42, 66, 46, 44, 50, 56); g.DrawBezier(p, 50, 56, 54, 44, 58, 66, 66, 54); }
+                    using (var path = Box(32, 104, 36, 32, 5)) using (var b = new LinearGradientBrush(new Rectangle(31, 100, 38, 40), C(0xE4E9F0), C(0x707A88), 0f)) g.FillPath(b, path); using (var p = Round(C(0x4C5562), 2.4f)) foreach (int y in new[] { 112, 120, 128 }) g.DrawLine(p, 33, y, 67, y - 2);
+                    Oval(g, C(0x30363F), 50, 138, 10, 5); Soft(g, C(0xFFFFFF, 220), 32, 32, 13, 18); break;
+                case "puff":
+                    foreach (var at in new[] { new[] { 50, 50, 44 }, new[] { 34, 44, 30 }, new[] { 66, 42, 30 }, new[] { 42, 66, 28 }, new[] { 64, 64, 30 } }) Soft(g, C(0xF4F6FA, 190), at[0], at[1], at[2], at[2]); break;
+                case "lips":
+                    using (var under = Round(C(Shade(colour, -0.35), 60), 1.4f))
+                    {
+                        Blend(g, Shade(colour, 0.12), Shade(colour, -0.12), 90, 3, 29, 20, 14, 36, 4, 50, 11, 64, 4, 80, 14, 97, 29, 76, 27, 50, 30, 24, 27, 3, 29);
+                        Blend(g, Shade(colour, 0.1), Shade(colour, -0.18), 90, 6, 33, 26, 32, 50, 35, 74, 32, 94, 33, 82, 48, 64, 58, 50, 60, 36, 58, 18, 48, 6, 33);
+                        // Bare lines, as a real kiss leaves.
+                        var was = g.CompositingMode; g.CompositingMode = CompositingMode.SourceCopy; using (var gap = Round(Color.FromArgb(90, C(colour)), 1.3f)) for (int i = 0; i < 11; i++) { float x = 14 + i * 7.2f, lean = (x - 50) * 0.09f; g.DrawLine(gap, x, 15 + Math.Abs(i - 5) * 1.6f, x + lean, 25); g.DrawLine(gap, x, 38, x + lean, 53 - Math.Abs(i - 5) * 2); } g.CompositingMode = was;
+                    } break;
                 case "carrot": Blend(g, 0xFFA645, 0xCF5A10, 80, 4, 20, 6, 4, 26, 4, 40, 8, 62, 14, 82, 22, 98, 31, 78, 33, 54, 36, 34, 37, 16, 38, 2, 34, 4, 20); using (var p = Round(C(0xA8440A, 170), 1.8f)) { g.DrawLine(p, 24, 9, 30, 14); g.DrawLine(p, 44, 31, 48, 25); g.DrawLine(p, 60, 17, 63, 22); } break;
                 case "dollar": Oval(g, C(0x0F4F2A), 50, 50, 49, 49); Oval(g, C(0xF5FFF3), 50, 50, 45, 45); Words(g, "$", 78, C(0x1F9A4C), 51, 54); break;
 case "patch": using (var p = Round(C(0x08090C), 2.4f)) { g.DrawLine(p, 1, 8, 20, 16); g.DrawLine(p, 99, 3, 40, 17); } Fill(g, C(0x08090C), 16, 15, 22, 11, 38, 11, 44, 15, 46, 26, 40, 36, 30, 36, 20, 36, 14, 26, 16, 15); using (var p = Round(C(0x3A3F4C), 1)) g.DrawBezier(p, 18, 17, 24, 14, 36, 14, 42, 17); break;

@@ -18,29 +18,66 @@ namespace Deskside
         public Dictionary<string, int> Amounts = new Dictionary<string, int>();
 
         public static readonly FilterSetting[] All = {
-            new FilterSetting("light", "Light", "Colour", -100, 100), new FilterSetting("contrast", "Contrast", "Colour", -100, 100),
-            new FilterSetting("colour", "Colour strength", "Colour", -100, 100), new FilterSetting("warmth", "Warmth", "Colour", -100, 100),
-            new FilterSetting("tint", "Green to pink", "Colour", -100, 100), new FilterSetting("fade", "Faded blacks", "Colour", 0, 100),
+            new FilterSetting("light", "Light", "Light", -100, 100), new FilterSetting("contrast", "Contrast", "Light", -100, 100),
+            new FilterSetting("highlights", "Bright areas", "Light", -100, 100), new FilterSetting("shadows", "Dark areas", "Light", -100, 100), new FilterSetting("fade", "Faded blacks", "Light", 0, 100),
+            new FilterSetting("colour", "Colour strength", "Colour", -100, 100), new FilterSetting("vibrance", "Muted colours", "Colour", -100, 100), new FilterSetting("warmth", "Warmth", "Colour", -100, 100), new FilterSetting("tint", "Green to pink", "Colour", -100, 100),
+            new FilterSetting("shadetone", "Tint dark areas", "Colour", 0, 100), new FilterSetting("shadehue", "Dark areas' colour", "Colour", 0, 360), new FilterSetting("lighttone", "Tint bright areas", "Colour", 0, 100), new FilterSetting("lighthue", "Bright areas' colour", "Colour", 0, 360),
+            new FilterSetting("skin", "Smooth skin", "Detail", 0, 100), new FilterSetting("clarity", "Clarity", "Detail", -100, 100), new FilterSetting("sharpen", "Sharpen", "Detail", 0, 100), new FilterSetting("blur", "Blur", "Detail", 0, 100),
             new FilterSetting("wash", "Colour wash", "Style", 0, 100), new FilterSetting("hue", "Wash colour", "Style", 0, 360),
-            new FilterSetting("glow", "Soft glow", "Style", 0, 100), new FilterSetting("blur", "Blur", "Style", 0, 100),
+            new FilterSetting("glow", "Soft glow", "Style", 0, 100),
             new FilterSetting("vignette", "Dark edges", "Style", 0, 100), new FilterSetting("grain", "Film grain", "Style", 0, 100),
             new FilterSetting("poster", "Poster", "Style", 0, 100), new FilterSetting("pixel", "Pixels", "Style", 0, 100),
         };
 
-        public static readonly KeyValuePair<string, Filter>[] BuiltIn = {
-            Make("None"), Make("Lamplight", "warmth", 45, "light", 8, "glow", 25, "vignette", 25), Make("North window", "warmth", -35, "light", 12, "contrast", 10, "colour", -15),
-            Make("Newsprint", "colour", -100, "contrast", 35, "grain", 30), Make("Old holiday", "fade", 45, "warmth", 30, "colour", -25, "grain", 18, "vignette", 30),
-            Make("Punchy", "contrast", 30, "colour", 45), Make("Daydream", "glow", 70, "light", 10, "tint", 15, "contrast", -12),
-            Make("Night signal", "wash", 85, "hue", 165, "contrast", 30, "vignette", 45), Make("Screenprint", "poster", 75, "colour", 55, "contrast", 25), Make("Arcade", "pixel", 40, "poster", 35, "colour", 40),
+        // The menus of ready-made filters. The first one starts with no filter at all.
+        public static readonly KeyValuePair<string, KeyValuePair<string, Filter>[]>[] Sets = {
+            Set("Everyday", Make("None"),
+                Make("Natural boost", "vibrance", 28, "contrast", 8, "shadows", 14, "highlights", -12, "clarity", 14, "sharpen", 18), Make("Bright and airy", "light", 14, "shadows", 34, "highlights", -14, "contrast", -8, "vibrance", 16, "skin", 22, "fade", 8),
+                Make("Clear day", "warmth", -8, "contrast", 14, "clarity", 28, "vibrance", 26, "sharpen", 24, "highlights", -18), Make("Golden hour", "warmth", 34, "light", 5, "lighttone", 30, "lighthue", 42, "shadetone", 14, "shadehue", 18, "glow", 22, "vibrance", 14),
+                Make("Fresh morning", "warmth", -12, "light", 10, "shadows", 18, "vibrance", 22, "lighttone", 14, "lighthue", 195, "skin", 15), Make("Cosy", "warmth", 26, "shadows", 10, "contrast", 8, "shadetone", 22, "shadehue", 22, "vignette", 22, "skin", 14),
+                Make("Rich", "contrast", 20, "vibrance", 34, "shadows", -10, "clarity", 20, "vignette", 14, "sharpen", 14), Make("Calm", "light", 9, "contrast", -8, "colour", -22, "fade", 14, "highlights", -8, "lighttone", 14, "lighthue", 40, "skin", 18),
+                Make("Lamplight", "warmth", 45, "light", 8, "glow", 25, "vignette", 25), Make("North window", "warmth", -35, "light", 12, "contrast", 10, "colour", -15),
+                Make("Punchy", "contrast", 30, "colour", 45), Make("Old holiday", "fade", 45, "warmth", 30, "colour", -25, "grain", 18, "vignette", 30)),
+            Set("Portrait",
+                Make("Soft skin", "skin", 65, "light", 5, "shadows", 12, "vibrance", 10, "clarity", -8), Make("Studio light", "skin", 34, "shadows", 16, "highlights", -16, "contrast", 14, "light", 6, "sharpen", 26, "vignette", 20),
+                Make("Peach glow", "skin", 48, "warmth", 14, "lighttone", 28, "lighthue", 22, "glow", 26, "shadows", 14), Make("Porcelain", "skin", 70, "light", 16, "colour", -18, "warmth", -10, "highlights", 12, "shadows", 16),
+                Make("Sun-kissed", "skin", 30, "warmth", 30, "vibrance", 20, "contrast", 10, "lighttone", 24, "lighthue", 36, "glow", 16), Make("Rosy", "skin", 40, "tint", 20, "light", 6, "lighttone", 20, "lighthue", 345, "vibrance", 10),
+                Make("Headshot", "skin", 24, "clarity", 16, "sharpen", 34, "contrast", 12, "colour", -8, "shadows", 10, "vignette", 26), Make("Gentle matte", "skin", 36, "fade", 22, "light", 8, "warmth", 8, "colour", -10, "shadetone", 14, "shadehue", 28)),
+            Set("Film",
+                Make("Summer roll", "warmth", 18, "fade", 14, "vibrance", 22, "shadetone", 26, "shadehue", 190, "lighttone", 26, "lighthue", 40, "grain", 14), Make("Faded print", "fade", 50, "contrast", -8, "colour", -24, "lighttone", 34, "lighthue", 48, "shadetone", 24, "shadehue", 210, "grain", 18),
+                Make("Slide film", "contrast", 26, "vibrance", 42, "shadows", -14, "shadetone", 12, "shadehue", 235, "clarity", 12, "grain", 8), Make("Pushed film", "contrast", 38, "light", 6, "colour", -16, "grain", 42, "fade", 16, "shadetone", 18, "shadehue", 150),
+                Make("Expired roll", "fade", 28, "tint", 22, "warmth", 14, "shadetone", 44, "shadehue", 285, "lighttone", 26, "lighthue", 62, "grain", 26, "vignette", 26), Make("Instant photo", "fade", 34, "light", 8, "contrast", 10, "colour", -14, "lighttone", 34, "lighthue", 50, "shadetone", 32, "shadehue", 200, "glow", 18, "vignette", 26),
+                Make("Home movie", "warmth", 36, "fade", 26, "glow", 28, "blur", 5, "grain", 34, "vignette", 50, "colour", -10), Make("Cross process", "contrast", 30, "vibrance", 26, "shadetone", 48, "shadehue", 215, "lighttone", 48, "lighthue", 70)),
+            Set("Cinema",
+                Make("Teal and orange", "contrast", 16, "vibrance", 16, "shadetone", 52, "shadehue", 190, "lighttone", 42, "lighthue", 30, "vignette", 20, "clarity", 10), Make("Blockbuster", "contrast", 26, "colour", -12, "shadetone", 44, "shadehue", 205, "lighttone", 26, "lighthue", 38, "clarity", 24, "vignette", 34, "sharpen", 18),
+                Make("Moonlight", "light", -12, "warmth", -34, "colour", -34, "shadetone", 48, "shadehue", 222, "contrast", 14, "glow", 16, "vignette", 36), Make("Desert epic", "warmth", 34, "contrast", 18, "colour", -10, "lighttone", 44, "lighthue", 38, "shadetone", 24, "shadehue", 12, "clarity", 18, "vignette", 24),
+                Make("Space drama", "contrast", 24, "warmth", -20, "colour", -22, "shadetone", 40, "shadehue", 235, "lighttone", 22, "lighthue", 185, "clarity", 20, "vignette", 40), Make("Quiet drama", "contrast", 8, "fade", 20, "colour", -34, "shadetone", 28, "shadehue", 170, "lighttone", 16, "lighthue", 42, "vignette", 26),
+                Make("Fairy tale", "glow", 44, "vibrance", 24, "lighttone", 32, "lighthue", 48, "shadetone", 28, "shadehue", 265, "skin", 20, "vignette", 18), Make("Old mystery", "colour", -52, "contrast", 24, "shadetone", 34, "shadehue", 95, "lighttone", 24, "lighthue", 50, "grain", 18, "vignette", 50)),
+            Set("Black and white",
+                Make("Classic mono", "colour", -100, "contrast", 18, "clarity", 14), Make("Newsprint", "colour", -100, "contrast", 35, "grain", 30), Make("Soft silver", "colour", -100, "contrast", 10, "light", 8, "highlights", 12, "shadows", 12, "skin", 34, "glow", 26, "fade", 8),
+                Make("Charcoal", "colour", -100, "contrast", 48, "shadows", -20, "clarity", 40, "vignette", 34, "sharpen", 24), Make("Noir", "colour", -100, "contrast", 58, "light", -10, "highlights", 14, "vignette", 62, "grain", 16),
+                Make("Sepia", "colour", -100, "shadetone", 44, "shadehue", 26, "lighttone", 46, "lighthue", 40, "fade", 14, "vignette", 20), Make("Blueprint", "colour", -100, "contrast", 14, "shadetone", 78, "shadehue", 214, "lighttone", 20, "lighthue", 200), Make("Warm mono", "colour", -100, "contrast", 14, "fade", 18, "shadetone", 24, "shadehue", 18, "lighttone", 18, "lighthue", 44, "grain", 10)),
+            Set("Nature",
+                Make("Spring bloom", "light", 8, "vibrance", 34, "tint", 8, "lighttone", 20, "lighthue", 340, "shadetone", 18, "shadehue", 130, "glow", 16, "shadows", 12), Make("Tropical", "vibrance", 48, "contrast", 14, "warmth", 10, "shadetone", 32, "shadehue", 178, "lighttone", 22, "lighthue", 48, "clarity", 10),
+                Make("Autumn", "warmth", 34, "contrast", 12, "shadetone", 34, "shadehue", 14, "lighttone", 28, "lighthue", 36, "vibrance", 14, "vignette", 22), Make("Forest", "tint", -16, "contrast", 14, "shadetone", 42, "shadehue", 142, "lighttone", 18, "lighthue", 58, "colour", -6, "vignette", 26),
+                Make("Ocean", "warmth", -22, "vibrance", 24, "shadetone", 44, "shadehue", 200, "lighttone", 16, "lighthue", 175, "clarity", 14, "contrast", 8), Make("Alpine", "warmth", -20, "light", 10, "clarity", 34, "contrast", 16, "colour", -10, "lighttone", 18, "lighthue", 205, "sharpen", 24),
+                Make("Lavender", "tint", 12, "shadetone", 42, "shadehue", 262, "lighttone", 26, "lighthue", 300, "glow", 24, "light", 6, "contrast", -6), Make("Desert dusk", "warmth", 22, "shadetone", 40, "shadehue", 330, "lighttone", 40, "lighthue", 28, "contrast", 10, "vignette", 18)),
+            Set("Night and neon",
+                Make("Night signal", "wash", 85, "hue", 165, "contrast", 30, "vignette", 45), Make("Neon city", "contrast", 26, "vibrance", 36, "shadetone", 72, "shadehue", 262, "lighttone", 40, "lighthue", 325, "glow", 34, "vignette", 34),
+                Make("Synth sunset", "contrast", 20, "shadetone", 82, "shadehue", 275, "lighttone", 68, "lighthue", 24, "glow", 28, "vibrance", 20), Make("Cyber blue", "contrast", 24, "warmth", -28, "shadetone", 72, "shadehue", 222, "lighttone", 52, "lighthue", 182, "clarity", 20, "vignette", 30),
+                Make("Red room", "wash", 78, "hue", 356, "contrast", 34, "light", -6, "vignette", 50), Make("Purple haze", "shadetone", 74, "shadehue", 278, "lighttone", 44, "lighthue", 305, "glow", 46, "fade", 14, "contrast", 8), Make("Ultraviolet", "contrast", 28, "vibrance", 30, "warmth", -20, "shadetone", 90, "shadehue", 266, "lighttone", 62, "lighthue", 196, "glow", 20, "vignette", 30), Make("Midnight", "light", -20, "warmth", -30, "colour", -24, "shadetone", 60, "shadehue", 228, "contrast", 22, "vignette", 54)),
+            Set("Creative",
+                Make("Daydream", "glow", 70, "light", 10, "tint", 15, "contrast", -12), Make("Screenprint", "poster", 75, "colour", 55, "contrast", 25), Make("Arcade", "pixel", 40, "poster", 35, "colour", 40),
+                Make("Pop art", "poster", 60, "colour", 90, "contrast", 40, "clarity", 40, "shadetone", 40, "shadehue", 285), Make("Two-tone pink", "colour", -100, "contrast", 30, "shadetone", 100, "shadehue", 250, "lighttone", 100, "lighthue", 330), Make("Two-tone mint", "colour", -100, "contrast", 30, "shadetone", 100, "shadehue", 225, "lighttone", 100, "lighthue", 160),
+                Make("Graphic ink", "colour", -40, "contrast", 45, "clarity", 100, "sharpen", 90, "poster", 40), Make("Hazy dream", "glow", 60, "fade", 30, "blur", 8, "lighttone", 40, "lighthue", 320, "shadetone", 40, "shadehue", 210, "skin", 30)),
+            Set("Christmas",
+                Make("Christmas morning", "warmth", 28, "light", 12, "glow", 45, "colour", 18), Make("Candlelight", "warmth", 75, "light", -14, "contrast", 14, "glow", 40, "vignette", 60),
+                Make("Mulled wine", "wash", 38, "hue", 350, "warmth", 25, "contrast", 16, "vignette", 40), Make("Evergreen", "tint", -45, "contrast", 18, "colour", 22, "warmth", -8, "vignette", 30),
+                Make("Gingerbread", "wash", 45, "hue", 28, "warmth", 20, "contrast", 12, "glow", 20), Make("Frosty", "warmth", -60, "light", 16, "colour", -30, "glow", 45, "contrast", 8),
+                Make("Silver bells", "colour", -88, "light", 10, "contrast", 26, "warmth", -14, "glow", 38), Make("Christmas card", "fade", 30, "warmth", 22, "colour", 28, "grain", 12, "vignette", 35)),
         };
-
-        public static readonly KeyValuePair<string, Filter>[] Christmas = {
-            Make("Christmas morning", "warmth", 28, "light", 12, "glow", 45, "colour", 18), Make("Candlelight", "warmth", 75, "light", -14, "contrast", 14, "glow", 40, "vignette", 60),
-            Make("Mulled wine", "wash", 38, "hue", 350, "warmth", 25, "contrast", 16, "vignette", 40), Make("Evergreen", "tint", -45, "contrast", 18, "colour", 22, "warmth", -8, "vignette", 30),
-            Make("Gingerbread", "wash", 45, "hue", 28, "warmth", 20, "contrast", 12, "glow", 20), Make("Frosty", "warmth", -60, "light", 16, "colour", -30, "glow", 45, "contrast", 8),
-            Make("Silver bells", "colour", -88, "light", 10, "contrast", 26, "warmth", -14, "glow", 38), Make("Christmas card", "fade", 30, "warmth", 22, "colour", 28, "grain", 12, "vignette", 35),
-        };
-        public static IEnumerable<KeyValuePair<string, Filter>> Ready { get { return BuiltIn.Concat(Christmas); } }
+        public static IEnumerable<KeyValuePair<string, Filter>> Ready { get { return Sets.SelectMany(s => s.Value); } }
+        static KeyValuePair<string, KeyValuePair<string, Filter>[]> Set(string name, params KeyValuePair<string, Filter>[] all) { return new KeyValuePair<string, KeyValuePair<string, Filter>[]>(name, all); }
 
         static KeyValuePair<string, Filter> Make(string name, params object[] pairs)
         {
@@ -74,7 +111,8 @@ namespace Deskside
             int pixel = f.Get("pixel"), blur = f.Get("blur"), glow = f.Get("glow");
             if (pixel > 0) Pixelate(px, width, height, 2 + pixel * Math.Max(1, width / 26) / 100);
             if (blur > 0) { Soften(px, px, width, height, 1 + blur * width / 5000); }
-            if (glow > 0) Soften(px, soft, width, height, Math.Max(2, width / 50));
+            int skin = f.Get("skin"), clarity = f.Get("clarity") * 256 / 130, sharpen = f.Get("sharpen"); if (skin > 0) Skin(px, width, height, skin); if (sharpen > 0) Sharpen(px, width, height, sharpen);
+            if (glow > 0 || clarity != 0) Soften(px, soft, width, height, Math.Max(2, width / 50));
 
             // Per-channel tone curves, worked out once per frame.
             double light = f.Get("light") * 0.7, contrast = f.Get("contrast") / 100.0, warm = f.Get("warmth") * 0.35, tint = f.Get("tint") * 0.3, fade = f.Get("fade") / 100.0;
@@ -98,6 +136,8 @@ namespace Deskside
             for (int i = 0; i < 256; i++) steps256[i] = poster > 0 ? Clamp(Math.Round(i / 255.0 * steps) / steps * 255) : i;
 
             int sat = 256 + f.Get("colour") * (f.Get("colour") > 0 ? 3 : 256) / (f.Get("colour") > 0 ? 1 : 100);
+            int vibrance = f.Get("vibrance") * 256 / 100; int[] lift = Lift(f.Get("highlights") / 100.0, f.Get("shadows") / 100.0);
+            int[] ab = null, ag = null, ar = null; if (f.Get("shadetone") + f.Get("lighttone") > 0) Split(f, out ab, out ag, out ar);
             int wash = f.Get("wash") * 256 / 100, glowMix = glow * 200 / 100, grain = f.Get("grain") * 70 / 100, dark = f.Get("vignette");
             int[] wb = null, wg = null, wr = null;
             if (wash > 0) WashCurves(f.Get("hue"), out wb, out wg, out wr);
@@ -114,9 +154,23 @@ namespace Deskside
                     {
                         b += (255 - b) * soft[i] / 255 * glowMix >> 9; g += (255 - g) * soft[i + 1] / 255 * glowMix >> 9; r += (255 - r) * soft[i + 2] / 255 * glowMix >> 9;
                     }
+                    if (clarity != 0)
+                    {
+                        // Differences from the surroundings, strongest in the middle tones, so nothing burns out.
+                        int l = (b * 29 + g * 150 + r * 77) >> 8, d = l - ((soft[i] * 29 + soft[i + 1] * 150 + soft[i + 2] * 77) >> 8), mid = 256 - Math.Abs(l - 128) * 3 / 2, by = (d > 70 ? 70 : d < -70 ? -70 : d) * clarity * mid >> 16;
+                        b += by; g += by; r += by; b = b < 0 ? 0 : b > 255 ? 255 : b; g = g < 0 ? 0 : g > 255 ? 255 : g; r = r < 0 ? 0 : r > 255 ? 255 : r;
+                    }
+                    if (lift != null) { int by = lift[(b * 29 + g * 150 + r * 77) >> 8]; b = b * by >> 10; g = g * by >> 10; r = r * by >> 10; b = b > 255 ? 255 : b; g = g > 255 ? 255 : g; r = r > 255 ? 255 : r; }
                     b = tb[b]; g = tg[g]; r = tr[r];
                     int grey = (b * 29 + g * 150 + r * 77) >> 8;
                     if (sat != 256) { b = grey + ((b - grey) * sat >> 8); g = grey + ((g - grey) * sat >> 8); r = grey + ((r - grey) * sat >> 8); }
+                    if (vibrance != 0)
+                    {
+                        // Dull colours change most and skin least.
+                        int hi = r > g ? r : g, lo = r > g ? g : r; if (b > hi) hi = b; if (b < lo) lo = b; int k = (255 - (hi - lo)) * vibrance >> 8; if (r > g && g >= b && vibrance > 0) k = k * 5 >> 3;
+                        b = grey + ((b - grey) * (256 + k) >> 8); g = grey + ((g - grey) * (256 + k) >> 8); r = grey + ((r - grey) * (256 + k) >> 8);
+                    }
+                    if (ab != null) { b += ab[grey]; g += ag[grey]; r += ar[grey]; }
                     if (wash > 0) { b += (wb[grey] - b) * wash >> 8; g += (wg[grey] - g) * wash >> 8; r += (wr[grey] - r) * wash >> 8; }
                     if (poster > 0) { b = steps256[b < 0 ? 0 : b > 255 ? 255 : b]; g = steps256[g < 0 ? 0 : g > 255 ? 255 : g]; r = steps256[r < 0 ? 0 : r > 255 ? 255 : r]; }
                     if (dark > 0) { int k = vignette[n]; b = b * k >> 8; g = g * k >> 8; r = r * k >> 8; }
@@ -126,6 +180,72 @@ namespace Deskside
                         int e = ((int)(noise & 255) - 128) * grain >> 8; b += e; g += e; r += e;
                     }
                     px[i] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b); px[i + 1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g); px[i + 2] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r); px[i + 3] = 255;
+                }
+            });
+        }
+
+        // How much brighter each level gets, in 1024ths, so colours keep their hue.
+        static int[] Lift(double high, double low)
+        {
+            if (high == 0 && low == 0) return null; var by = new int[256];
+            for (int i = 0; i < 256; i++)
+            {
+                double l = Math.Max(i, 1) / 255.0, dark = (1 - l) * (1 - l) * l * 4, bright = l * l * (1 - l) * 4 + l * l * l * l * 0.25, to = l + low * dark * 0.42 + high * bright * 0.36;
+                by[i] = (int)(Math.Max(0, Math.Min(4, to / l)) * 1024);
+            }
+            return by;
+        }
+
+        // One colour for the dark parts and another for the bright ones, without changing how light they are.
+        static void Split(Filter f, out int[] b, out int[] g, out int[] r)
+        {
+            b = new int[256]; g = new int[256]; r = new int[256]; int dark = f.Get("shadehue"), bright = f.Get("lighthue"); double low = f.Get("shadetone") / 100.0, high = f.Get("lighttone") / 100.0;
+            double[] d = Pure(dark), l = Pure(bright);
+            for (int i = 0; i < 256; i++)
+            {
+                double at = i / 255.0, k0 = low * 95 * Math.Pow(1 - at, 1.6) * Math.Min(1, 0.35 + at * 4), k1 = high * 95 * Math.Pow(at, 1.5) * Math.Min(1, (1 - at) * 3 + 0.3);
+                r[i] = (int)Math.Round(d[0] * k0 + l[0] * k1); g[i] = (int)Math.Round(d[1] * k0 + l[1] * k1); b[i] = (int)Math.Round(d[2] * k0 + l[2] * k1);
+            }
+        }
+        static double[] Pure(int hue) { double r = Hue(hue, 0.5, 1) / 255.0, g = Hue(hue + 240, 0.5, 1) / 255.0, b = Hue(hue + 120, 0.5, 1) / 255.0, l = r * 0.3 + g * 0.585 + b * 0.115; return new[] { r - l, g - l, b - l }; }
+
+        // Evens out small differences where the colour is that of skin, and leaves edges, eyes and hair alone.
+        byte[] smooth;
+        unsafe void Skin(byte[] px, int w, int h, int amount)
+        {
+            if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Soften(px, smooth, w, h, Math.Max(2, w / 170)); int most = 14 + amount * 22 / 100;
+            Parallel.For(0, h, y =>
+            {
+                fixed (byte* a = px, s = smooth)
+                {
+                    byte* p = a + (long)y * w * 4, q = s + (long)y * w * 4;
+                    for (int x = 0; x < w; x++, p += 4, q += 4)
+                    {
+                        // Judged on the smoothed picture, so single spots don't decide. Works from fair to dark skin, which differ in light far more than in hue.
+                        int b = q[0], g = q[1], r = q[2], l = (b * 29 + g * 150 + r * 77) >> 8, cb = b - l, cr = r - l; if (cr < 6 || cb > -4 || l < 28) continue;
+                        int like = Math.Min(256, Math.Min((cr - 6) * 22, (-4 - cb) * 22)); int away = cr * 256 / (l + 20); if (away > 150) like = like * Math.Max(0, 200 - away) / 50; if (like <= 0) continue;
+                        int d = Math.Abs(p[0] - b) + Math.Abs(p[1] - g) * 2 + Math.Abs(p[2] - r) >> 2; if (d >= most) continue; int k = like * amount / 100 * (most - d) / most;
+                        p[0] = (byte)(p[0] + ((b - p[0]) * k >> 8)); p[1] = (byte)(p[1] + ((g - p[1]) * k >> 8)); p[2] = (byte)(p[2] + ((r - p[2]) * k >> 8));
+                    }
+                }
+            });
+        }
+
+        // Crisper edges. Very small differences are left alone, because those are mostly camera noise.
+        unsafe void Sharpen(byte[] px, int w, int h, int amount)
+        {
+            if (w < 5 || h < 5) return; if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Buffer.BlockCopy(px, 0, smooth, 0, px.Length); int far = w >= 1600 ? 2 : 1, k = amount * 256 / 90, row = w * 4;
+            Parallel.For(far, h - far, y =>
+            {
+                fixed (byte* a = px, s = smooth)
+                {
+                    byte* p = a + (long)y * row + far * 4, q = s + (long)y * row + far * 4; int up = far * row, side = far * 4;
+                    for (int x = far; x < w - far; x++, p += 4, q += 4)
+                    {
+                        int d = 4 * (q[1] * 2 + q[2] + q[0]) - (q[1 - up] + q[1 + up] + q[1 - side] + q[1 + side]) * 2 - (q[2 - up] + q[2 + up] + q[2 - side] + q[2 + side]) - (q[-up] + q[up] + q[-side] + q[side]) >> 4;
+                        d = d > 3 ? d - 3 : d < -3 ? d + 3 : 0; if (d == 0) continue; d = d * k >> 8; d = d > 40 ? 40 : d < -40 ? -40 : d;
+                        int b = p[0] + d, g = p[1] + d, r = p[2] + d; p[0] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b); p[1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g); p[2] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r);
+                    }
                 }
             });
         }

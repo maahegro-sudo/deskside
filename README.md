@@ -22,16 +22,24 @@ Made by Claude, prompted by Hegro.
 
 - Pick the resolution and frame rate, up to 4K and more than 60 frames a second, if your camera offers it
 - Zoom in, then drag the picture to move around
-- **Follow my face** keeps you in the middle as you move
+- **Follow my face** keeps you in the middle as you move, front on or side on
 - **Lock the zoom** keeps your face the same size: it zooms in as you move back and out as you come closer, up to 400%
 - Focus, exposure, brightness, contrast, white balance and more, with a reset button
 - Save your favorite settings as looks, take photos, and open the picture in its own window
 
 ![Preview, face tracking, zoom lock and quality settings](docs/camera.png)
 
+**Advanced settings** work with every webcam, because Deskside does them itself:
+
+- **Light and detail:** even out the light by itself, brighten dark areas, rescue bright areas, less noise, sharpen
+- **Lens and position:** straighten, fix the bent edges of wide-angle lenses, turn the picture, change its shape to 4:3, square, 4:5 or 9:16, and show guide lines that only you see
+- **Quick set-ups:** a dim room, a window behind you, a crisper picture or a wide-angle lens
+
+![Advanced settings with quick set-ups, light and detail, lens and position](docs/advanced.png)
+
 ### Effects
 
-Turn on as many of the 95 lasting effects as you like together. Hats, glasses, masks and faces follow your head and lean with it.
+Turn on as many of the 95 lasting effects as you like together. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
 
 ![The effects, sorted into menus that fold open and closed](docs/effects.png)
 
@@ -70,9 +78,9 @@ Turn on as many of the 95 lasting effects as you like together. Hats, glasses, m
 
 </details>
 
-**Special effects** play once when you press them. There are 22.
+**Special effects** play once when you press them. There are 26. Some play around your head and move with it.
 
-![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed and Flower burst](docs/effects-bursts.png)
+![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed, Flower burst, Big idea, Steaming ears, Mind blown and Kisses](docs/effects-bursts.png)
 
 **Hotkeys of your own:** right-click a special effect, press the keys you want and save. It then works from any app while your camera is on. The first nine start out as Ctrl+Alt+1 to 9 once you turn hotkeys on.
 
@@ -80,9 +88,50 @@ Turn on as many of the 95 lasting effects as you like together. Hats, glasses, m
 
 ### Filters
 
-Nine everyday filters and eight Christmas ones. You can also mix your own and save it.
+76 filters in nine drop-down menus. You can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
 
-![All the filters side by side](docs/filters.png)
+![The filter menus, one open and the others closed](docs/filters-menus.png)
+
+**Everyday**
+
+![Natural boost, Bright and airy, Clear day, Golden hour, Fresh morning, Cosy, Rich, Calm, Lamplight, North window, Punchy and Old holiday](docs/filters-everyday.png)
+
+**Portrait**
+
+![Soft skin, Studio light, Peach glow, Porcelain, Sun-kissed, Rosy, Headshot and Gentle matte](docs/filters-portrait.png)
+
+**Cinema**
+
+![Teal and orange, Blockbuster, Moonlight, Desert epic, Space drama, Quiet drama, Fairy tale and Old mystery](docs/filters-cinema.png)
+
+<details>
+<summary><b>More filters:</b> Film, Black and white, Nature, Night and neon, Creative and Christmas</summary>
+
+**Film**
+
+![Summer roll, Faded print, Slide film, Pushed film, Expired roll, Instant photo, Home movie and Cross process](docs/filters-film.png)
+
+**Black and white**
+
+![Classic mono, Newsprint, Soft silver, Charcoal, Noir, Sepia, Blueprint and Warm mono](docs/filters-black-and-white.png)
+
+**Nature**
+
+![Spring bloom, Tropical, Autumn, Forest, Ocean, Alpine, Lavender and Desert dusk](docs/filters-nature.png)
+
+**Night and neon**
+
+![Night signal, Neon city, Synth sunset, Cyber blue, Red room, Purple haze, Ultraviolet and Midnight](docs/filters-night-and-neon.png)
+
+**Creative**
+
+![Daydream, Screenprint, Arcade, Pop art, Two-tone pink, Two-tone mint, Graphic ink and Hazy dream](docs/filters-creative.png)
+
+**Christmas**
+
+![Christmas morning, Candlelight, Mulled wine, Evergreen, Gingerbread, Frosty, Silver bells and Christmas card](docs/filters-christmas.png)
+
+</details>
 
 ### Sound and devices
 
@@ -95,8 +144,11 @@ Nine everyday filters and eight Christmas ones. You can also mix your own and sa
 
 - Closing the window hides Deskside by the clock on the taskbar, and your camera keeps running for other apps. Click the icon to open it, or right-click it to quit.
 - It checks for updates every 5 minutes, shows a Windows notification, then closes, installs and opens again. It waits while your camera is on.
+- While an update waits, the edge of the window glows and a **Restart and update** button shows at the top.
 - A What's new pop-up shows what changed after an update.
 - Your settings are remembered. You can change all of this in Settings.
+
+![A waiting update: the window's edge glows and a Restart and update button shows](docs/update.png)
 
 ### Compact mode
 
@@ -104,7 +156,7 @@ The whole camera page in a small window, with the picture always in view.
 
 | Adjustments | Effects | Hats and faces |
 | --- | --- | --- |
-| ![Compact mode with the lens controls](docs/compact.png) | ![Compact mode with the special effects](docs/compact-effects.png) | ![Compact mode with the hats](docs/compact-faces.png) |
+| ![Compact mode with the picture shape and saved looks](docs/compact.png) | ![Compact mode with the special effects](docs/compact-effects.png) | ![Compact mode with the hats](docs/compact-faces.png) |
 
 | Filters | Video | What's new |
 | --- | --- | --- |
@@ -151,6 +203,8 @@ If it isn't listed, close that app completely and open it again.
 
 **The other app shows "Open Deskside" or "Starting your camera".** Check that Deskside is running and turn on the preview. If that doesn't help, close the other app completely and open it again. Do this once after updating from version 1.4.4 or older.
 
+**A hat sits badly or lags behind.** Face tracking works best in good light with your whole head in the picture. It takes a moment to find you again after your face was covered.
+
 **The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC.
 
 **Is my picture sent anywhere?** Not by Deskside. Faces are found on your PC. Deskside only goes online for updates and their release notes.
@@ -162,3 +216,5 @@ If it isn't listed, close that app completely and open it again.
 **Build:** run `.\build.ps1` in PowerShell. It uses the C# compiler that comes with Windows and downloads nothing.
 
 **Release:** push to `main`. GitHub builds the installer, checks that every page opens and publishes it with the next version number. Installed copies then update themselves. The commit message becomes the What's new text. To change the first two numbers of the version, edit `src/Look.cs`.
+
+**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). It runs on your PC with the machine learning that comes with Windows.

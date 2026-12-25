@@ -33,10 +33,14 @@ namespace Deskside
                 IntPtr h = new WindowInteropHelper(window).Handle;
                 Set(h, 20, 1);          // dark buttons
                 Set(h, 35, 0x000000);   // bar
-                Set(h, 34, 0x2E2723);   // edge, blue-green-red
+                Set(h, 34, PlainEdge);   // edge, blue-green-red
                 Set(h, 36, 0xF8F6F4);   // title
             };
         }
+
+        // The thin line Windows draws round the window. Windows 11 only; blue-green-red.
+        public static void Edge(Window window, int colour) { IntPtr h = new WindowInteropHelper(window).Handle; if (h != IntPtr.Zero) Set(h, 34, colour); }
+        public const int PlainEdge = 0x2E2723;
 
         static void Set(IntPtr window, int what, int value) { DwmSetWindowAttribute(window, what, ref value, 4); }
     }
