@@ -11,7 +11,7 @@ namespace Deskside
     // Colours are stored already multiplied by how solid they are, which blends cleanly at the edges.
     class Sprite { public int W, H; public int[] Px; }
 
-    class Art
+    partial class Art
     {
         readonly Dictionary<string, Sprite> made = new Dictionary<string, Sprite>();
 
@@ -49,7 +49,7 @@ namespace Deskside
         static Sprite Make(string name, int size)
         {
             var part = name.Split(':'); int colour = part.Length > 1 ? Convert.ToInt32(part[1], 16) : 0xFFFFFF;
-            double tall = part[0] == "sleigh" ? 26 : part[0] == "hat" ? 82 : part[0] == "antlers" ? 62 : part[0] == "crown" ? 62 : part[0] == "balloon" ? 130 : part[0] == "bulb" ? 170 : part[0] == "bauble" ? 122 : 100;
+            double tall = part[0] == "sleigh" ? 26 : part[0] == "hat" ? 82 : part[0] == "antlers" ? 62 : part[0] == "crown" ? 62 : part[0] == "balloon" ? 130 : part[0] == "bulb" ? 170 : part[0] == "bauble" ? 122 : Tall(part[0]);
             return Paint(size, Math.Max(2, (int)Math.Round(size * tall / 100)), delegate(Graphics g) { g.ScaleTransform(size / 100f, size / 100f); Draw(g, part[0], colour); });
         }
 
@@ -220,6 +220,7 @@ namespace Deskside
                         }
                     }
                     break;
+                default: DrawMore(g, name, colour); break;
             }
         }
 

@@ -1,5 +1,6 @@
 // Adds "Deskside Camera" to the camera list of other apps, for this Windows user only, and removes it again.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -11,7 +12,8 @@ namespace Deskside
     static class CameraSetup
     {
         const string Class = @"Software\Classes\CLSID\{" + CameraIdentity.Clsid + "}";
-        const string Listing = @"Software\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance\{" + CameraIdentity.Clsid + "}";
+        static string ClassOf(int entry) { return @"Software\Classes\CLSID\{" + CameraIdentity.All[entry] + "}"; }
+        static string ListingOf(int entry) { return @"Software\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance\{" + CameraIdentity.All[entry] + "}"; }
         static readonly RegistryView[] views = { RegistryView.Registry64, RegistryView.Registry32 };   // 64-bit and 32-bit apps
         static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".deskside"); } }
 
@@ -50,25 +52,66 @@ namespace Deskside
             byte[] content = Content(); string file = Target(content);
             Directory.CreateDirectory(Folder);
             if (!File.Exists(file)) File.WriteAllBytes(file, content);
-            string assembly = AssemblyName.GetAssemblyName(file).FullName, id = "{" + CameraIdentity.Clsid + "}";
-            foreach (var view in views)
-                using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, view))
-                {
-                    using (var k = root.CreateSubKey(Class)) k.SetValue(null, CameraIdentity.Name);
-                    using (var k = root.CreateSubKey(Class + @"\InprocServer32"))
-                    {
-                        k.SetValue(null, Loader); k.SetValue("ThreadingModel", "Both"); k.SetValue("Class", "Deskside.CameraFilter");
-                        k.SetValue("Assembly", assembly); k.SetValue("RuntimeVersion", "v4.0.30319"); k.SetValue("CodeBase", new Uri(file).AbsoluteUri);
-                    }
-                    using (var k = root.CreateSubKey(Listing)) { k.SetValue("CLSID", id); k.SetValue("FriendlyName", CameraIdentity.Name); }
-                }
+            Add(0, CameraIdentity.Name, null, file);
+            for (int i = 1; i < CameraIdentity.All.Length; i++) { string name, id = Webcam(i, out name); if (id != null) Add(i, name, id, file); }   // keep the others in step
             RemoveFiles(file);
         }
 
-        public static void TurnOff()
+        static void Add(int entry, string name, string webcam, string file)
+        {
+            string assembly = AssemblyName.GetAssemblyName(file).FullName;
+            foreach (var view in views)
+                using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, view))
+                {
+                    using (var k = root.CreateSubKey(ClassOf(entry))) { k.SetValue(null, name); if (webcam != null) k.SetValue("Webcam", webcam); }
+                    using (var k = root.CreateSubKey(ClassOf(entry) + @"\InprocServer32"))
+                    {
+                        k.SetValue(null, Loader); k.SetValue("ThreadingModel", "Both"); k.SetValue("Class", "Deskside.CameraFilter" + (entry == 0 ? "" : entry.ToString()));
+                        k.SetValue("Assembly", assembly); k.SetValue("RuntimeVersion", "v4.0.30319"); k.SetValue("CodeBase", new Uri(file).AbsoluteUri);
+                    }
+                    using (var k = root.CreateSubKey(ListingOf(entry))) { k.SetValue("CLSID", "{" + CameraIdentity.All[entry] + "}"); k.SetValue("FriendlyName", name); }
+                }
+        }
+
+        static void Remove(int entry)
         {
             foreach (var view in views)
-                using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, view)) { root.DeleteSubKeyTree(Listing, false); root.DeleteSubKeyTree(Class, false); }
+                using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, view)) { root.DeleteSubKeyTree(ListingOf(entry), false); root.DeleteSubKeyTree(ClassOf(entry), false); }
+        }
+
+        // The webcam an entry stands for, or null.
+        static string Webcam(int entry, out string name)
+        {
+            using (var root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+            using (var k = root.OpenSubKey(ClassOf(entry))) { name = k == null ? null : k.GetValue(null) as string; return k == null ? null : k.GetValue("Webcam") as string; }
+        }
+
+        // With several webcams, gives each its own entry in other apps. They keep their entry, so an app's choice stays right.
+        // Takes ids and names; returns which entry each id has.
+        public static Dictionary<string, int> Share(IList<KeyValuePair<string, string>> webcams)
+        {
+            var has = new Dictionary<string, int>(); string now = InstalledFile(); if (now == null || !File.Exists(now)) return has;
+            var wanted = webcams.Count > 1 ? webcams.Take(CameraIdentity.All.Length - 1).ToList() : new List<KeyValuePair<string, string>>(); var free = new List<int>(); string name;
+            for (int i = 1; i < CameraIdentity.All.Length; i++) { string id = Webcam(i, out name); if (id != null && wanted.Any(c => c.Key == id) && !has.ContainsKey(id)) has[id] = i; else { free.Add(i); if (id != null) Remove(i); } }
+            // Those that already have an entry keep its name too; two of the same model get a number.
+            var used = new List<string>();
+            foreach (var cam in wanted.Where(c => has.ContainsKey(c.Key)).ToList())
+            {
+                Webcam(has[cam.Key], out name); if (name != null && name.StartsWith(Label(cam.Value)) && !used.Contains(name)) used.Add(name); else { Remove(has[cam.Key]); free.Add(has[cam.Key]); has.Remove(cam.Key); }
+            }
+            foreach (var cam in wanted.Where(c => !has.ContainsKey(c.Key)))
+            {
+                string label = Label(cam.Value); for (int n = 2; used.Contains(label); n++) label = Label(cam.Value) + " " + n; used.Add(label);
+                has[cam.Key] = free[0]; free.RemoveAt(0); Add(has[cam.Key], label, cam.Key, now);
+            }
+            return has;
+        }
+
+        static string Label(string webcam) { return "Deskside - " + webcam.Replace(":", ""); }
+
+        public static void TurnOff()
+        {
+            for (int i = 0; i < CameraIdentity.All.Length; i++) Remove(i);
             RemoveFiles(null);
         }
 

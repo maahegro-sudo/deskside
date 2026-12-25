@@ -28,6 +28,7 @@ namespace Deskside
     class Settings
     {
         public bool MuteShortcut, EffectShortcuts;
+        public Dictionary<string, int> Hotkeys = new Dictionary<string, int>();   // the user's own, per special effect
         public List<string> Effects = new List<string>();   // lasting effects left on
         // camera id -> look name -> control -> [value, auto]
         public Dictionary<string, Dictionary<string, Dictionary<string, object>>> Looks = new Dictionary<string, Dictionary<string, Dictionary<string, object>>>();
@@ -44,6 +45,7 @@ namespace Deskside
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
         public List<string> Closed = new List<string>();   // sidebar categories folded away
+        public List<string> Open = new List<string> { "once Party", "filter Everyday", "filter My filters" };   // effect categories folded out
         public Dictionary<string, VideoMode> Quality = new Dictionary<string, VideoMode>();   // per camera
         public Dictionary<string, Framing> Framings = new Dictionary<string, Framing>();       // per camera
 
@@ -214,7 +216,7 @@ namespace Deskside
             // Wait for Loaded: background results only return to this thread once the app is running.
             Loaded += delegate { if (KeepSizes) StayAround(); Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) TellUpdated(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
             updates.Tick += delegate { if (KeepSizes && settings.AutoUpdate) CheckForUpdate(false, null); };
-            updates.Start();
+            updates.Start(); listen.Tick += delegate { Try(Answer); }; listen.Start();
             // Waits until the camera has been off for a moment, so turning it straight back on isn't interrupted.
             waiting.Tick += delegate
             {
@@ -578,7 +580,41 @@ namespace Deskside
             audio = Audio.List();
             audioSignature = Audio.Signature();
             FillNav();
-            LoadInputs();
+            LoadInputs(); ShareCameras();
+        }
+
+        // ---- webcams that other apps ask for
+
+        Dictionary<string, int> entries = new Dictionary<string, int>(); readonly Dictionary<int, int> asked = new Dictionary<int, int>(); readonly DispatcherTimer listen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        Action begin, end; string beganFor; int unasked;
+
+        void ShareCameras()
+        {
+            if (pipe != null) Try(delegate { entries = CameraSetup.Share(cameras.Select(c => new KeyValuePair<string, string>(c.Id, c.Name)).ToList()); });
+            if (live != null) live.Entry = EntryOf(liveId.Substring(4));
+        }
+        int EntryOf(string camera) { int n; return entries.TryGetValue(camera, out n) ? n : 0; }
+
+        // When someone picks one of the webcams in Discord, say, it starts here, and stops once that app is done with it.
+        void Answer()
+        {
+            if (pipe == null) return;
+            // The shared entry shows whichever webcam is on, or else the one used last.
+            string last = selected != null && selected.StartsWith("cam:") ? selected : settings.Last; var usual = cameras.FirstOrDefault(c => "cam:" + c.Id == last) ?? cameras.FirstOrDefault();
+            foreach (var e in entries.Concat(new[] { new KeyValuePair<string, int>(usual == null ? null : usual.Id, 0) }))
+            {
+                // A busy PC can hold up an app for a moment, so only a longer silence counts as having stopped.
+                bool before = asked.ContainsKey(e.Value);
+                if (!pipe.Asked(e.Value)) { if (before && ++asked[e.Value] > 8) asked.Remove(e.Value); continue; }
+                asked[e.Value] = 0; if (before) continue;   // only when it begins, so turning the preview off here still works
+                string id = "cam:" + e.Key; if (live != null && (e.Value == 0 || liveId == id) || !cameras.Any(c => c.Id == e.Key)) continue;
+                Select(id); if (begin != null) begin(); if (live != null && liveId == id) { beganFor = e.Key; unasked = 0; }
+                break;
+            }
+            if (beganFor == null) return;
+            if (live == null || liveId != "cam:" + beganFor) { beganFor = null; return; }
+            unasked = pipe.Asked(EntryOf(beganFor)) || pipe.Asked(0) ? 0 : unasked + 1;
+            if (unasked > 15) { beganFor = null; if (end != null) end(); }
         }
 
         async void LoadInputs()
@@ -612,6 +648,23 @@ namespace Deskside
             nav.SelectedItem = pick;
             filling = false;
             Show((string)pick.Tag); foreach (var c in categories) c();
+        }
+
+        // A category of effects or filters that folds out. Says how many are on, so a closed one hides nothing. Which ones are open is remembered.
+        WrapPanel Menu(Panel into, string key, string text, int count, Func<int> used) { Action again; return Menu(into, key, text, count, used, out again); }
+        WrapPanel Menu(Panel into, string key, string text, int count, Func<int> used, out Action again) { var inside = new WrapPanel { Margin = new Thickness(4, 2, 0, 8) }; again = Menu(into, inside, key, text, count, " effects", used, null); return inside; }
+        Action Menu(Panel into, Panel inside, string key, string text, int count, string kind, Func<int> used, Action also)
+        {
+            var b = new Button(); b.SetResourceReference(StyleProperty, "Category"); b.Margin = new Thickness(-14, 0, -8, 0); into.Children.Add(b); into.Children.Add(inside);
+            Action show = delegate
+            {
+                bool open = settings.Open.Contains(key); int on = used == null ? 0 : used();
+                inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed; b.Tag = open ? "open" : on > 0 ? "closed around the page" : "closed";
+                b.Content = text + "  (" + count + ")" + (on > 0 ? "   " + on + " on" : "");
+                AutomationProperties.SetName(b, text + ", " + count + kind + (on > 0 ? ", " + on + " on" : "") + (open ? ", open" : ", closed"));
+            };
+            b.Click += delegate { if (!settings.Open.Remove(key)) settings.Open.Add(key); saveSoon.Stop(); saveSoon.Start(); show(); if (also != null) also(); };
+            show(); return show;
         }
 
         // A category that opens and closes. Which ones are closed is remembered.
@@ -818,7 +871,7 @@ namespace Deskside
                 if (!faceTold && preview.Finder != null && preview.Finder.Problem != null) { faceTold = true; Say(preview.Finder.Problem); track(false); }
                 status.Text = preview.Width + " \u00D7 " + preview.Height + ", " + fps + " frames a second"
                     + (preview.Following && !preview.FaceInView ? ". Looking for a face" : "")
-                    + (slowFor > 4 ? ". That's fewer than you picked. Webcams often slow down in dim light, so try more light, or turn off Auto next to Exposure." : "");
+                    + (slowFor > 4 ? ". That's fewer than you picked. Webcams often slow down in dim light, so try more light, or turn off Auto next to Exposure." + (quality.Height > 1080 || quality.Fps > 30 ? " A lower quality or fewer effects also help." : "") : "");
             };
 
             // Moving around the picture: drag it, zoom with the slider or the wheel, or use the keyboard.
@@ -904,7 +957,7 @@ namespace Deskside
                 DropAside();   // one camera at a time
                 try
                 {
-                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing, LockZoom = settings.LockZoom };
+                    var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Framing = framing, LockZoom = settings.LockZoom, Entry = EntryOf(cam.Id) };
                     preview = p; p.Effects.On = settings.Effects.ToArray();
                     var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
@@ -918,11 +971,12 @@ namespace Deskside
                     picture.Source = b; frame.Child = picture; if (popped != null) popped.Source = b;
                     if (settings.FollowFace) track(true);
                     p.Run(); counted = 0; slowFor = 0; since.Restart(); meter.Start(); toggle.Content = "Turn off preview"; ready(true);
-                    live = p; liveId = "cam:" + cam.Id; EffectKeys(settings.EffectShortcuts);
+                    live = p; liveId = "cam:" + cam.Id; end = stop; beganFor = null; EffectKeys(settings.EffectShortcuts);
                 }
                 catch (COMException) { stop(); off.Content = "No preview available. Another app is probably using this webcam. Click to try again."; Say("The preview couldn't start. Another app is probably using this camera. Close it and try again."); }
             };
             Action flip = delegate { if (preview != null) stop(); else start(); };
+            begin = delegate { if (preview == null) start(); };
             stand.Tag = flip; off.Click += delegate { flip(); }; toggle = Button("Turn on preview", true, flip);
             photo = Button("Save a photo", false, delegate
             {
@@ -949,14 +1003,15 @@ namespace Deskside
             view.Children.Add(Text("Moves the zoomed-in picture to keep you in the middle, anywhere the webcam can see. Zoom sets how close it stays. Dragging the picture turns this off. Faces are found on this PC and nothing is saved.", "Quiet"));
             var hold = new CheckBox { Content = "Lock the zoom", IsChecked = settings.LockZoom, Margin = new Thickness(0, 6, 0, 6) };
             RoutedEventHandler holdSet = delegate { settings.LockZoom = hold.IsChecked == true; if (preview != null) preview.LockZoom = settings.LockZoom; Try(settings.Save); }; hold.Checked += holdSet; hold.Unchecked += holdSet;
-            view.Children.Add(hold); view.Children.Add(Text("Keeps the same zoom while following you, even when you move far from the camera or out of view. When off, the picture zooms out to look for you.", "Quiet"));
+            view.Children.Add(hold); view.Children.Add(Text("Keeps your face the same size while following you: it zooms in as you move back and out as you come closer, as far as the zoom goes. Set the zoom you like and it holds that. If your face can't be seen, everything stays where it is. When off, the picture zooms out to look for you.", "Quiet"));
 
             var share = new CheckBox { Content = "Use in Discord, OBS and other apps", IsChecked = CameraSetup.IsOn, Margin = new Thickness(0, 6, 0, 6) };
             var how = Text("", "Quiet");
             Action explain = delegate
             {
                 how.Text = share.IsChecked == true
-                    ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. In OBS, add a Video Capture Device and pick Deskside Camera. If it isn't listed, restart that app. Keep the preview on while you use it. You can close the window."
+                    ? "In Discord, open User Settings, then Voice & Video, and pick Deskside Camera. In OBS, add a Video Capture Device and pick Deskside Camera. If it isn't listed, restart that app. Your webcam turns on when the app needs it, and off again afterwards. You can close this window, but keep Deskside running."
+                        + (entries.Count > 1 ? " Each of your webcams is also listed by its own name, starting with Deskside. Pick one of those to use that webcam." : "")
                     : "Adds a camera called Deskside Camera that shows this picture with its filters and effects.";
             };
             share.Click += delegate
@@ -964,8 +1019,8 @@ namespace Deskside
                 bool want = share.IsChecked == true;
                 Try(delegate
                 {
-                    if (want) { CameraSetup.TurnOn(); if (pipe == null) pipe = FramePipe.Create(); }
-                    else { if (preview != null) preview.Pipe = null; if (pipe != null) pipe.Clear(); CameraSetup.TurnOff(); }
+                    if (want) { CameraSetup.TurnOn(); if (pipe == null) pipe = FramePipe.Create(); ShareCameras(); }
+                    else { if (preview != null) preview.Pipe = null; if (pipe != null) pipe.Clear(); CameraSetup.TurnOff(); entries.Clear(); }
                 });
                 share.IsChecked = CameraSetup.IsOn;
                 if (preview != null) preview.Pipe = share.IsChecked == true ? pipe : null;
@@ -975,7 +1030,7 @@ namespace Deskside
 
             if (modes.Count > 0)
             {
-                var q = Card("Quality", "What the webcam sends to Deskside. Discord and other apps pick their own size for the call, so others may see less than this.");
+                var q = Card("Quality", "What the webcam sends to Deskside, up to 4K. Only what this webcam can do is listed. Discord and other apps pick their own size for the call, so others may see less than this.");
                 var sizes = new WrapPanel(); var rates = new WrapPanel(); Action show = null;
                 pick = delegate(VideoMode m)
                 {
@@ -989,8 +1044,8 @@ namespace Deskside
                     foreach (var each in modes.GroupBy(m => m.Height))
                     {
                         var here = each.ToList(); bool on = here[0].Height == quality.Height;
-                        var b = Button(here[0].Height + "p", on, delegate { pick(here.OrderBy(m => Math.Abs(m.Fps - quality.Fps)).First()); });
-                        b.ToolTip = here[0].Width + " \u00D7 " + here[0].Height; AutomationProperties.SetName(b, here[0].Height + "p" + (on ? ", selected" : "")); sizes.Children.Add(b);
+                        string size = here[0].Height == 2160 ? "4K" : here[0].Height + "p"; var b = Button(size, on, delegate { pick(here.OrderBy(m => Math.Abs(m.Fps - quality.Fps)).First()); });
+                        b.ToolTip = here[0].Width + " \u00D7 " + here[0].Height; AutomationProperties.SetName(b, size + (on ? ", selected" : "")); sizes.Children.Add(b);
                     }
                     foreach (var each in modes.Where(m => m.Height == quality.Height))
                     {
@@ -1005,23 +1060,37 @@ namespace Deskside
             }
 
             section = "Effects";
-            var fx = Card("Special effects", "Tap one while your camera is on. It plays once over your picture.");
-            var once = new WrapPanel(); fx.Children.Add(once);
-            for (int i = 0; i < EffectEngine.Bursts.Length; i++)
+            var fx = Card("Special effects", "Tap one while your camera is on. It plays once over your picture. Right-click one to choose its hotkey.");
+            CheckBox keys = null; var names = new List<Action>(); Action rename = delegate { foreach (var n in names) n(); keys.IsChecked = settings.EffectShortcuts; };
+            foreach (var set in EffectEngine.BurstGroups)
             {
-                string burst = EffectEngine.Bursts[i];
+              var once = Menu(fx, "once " + set.Key, set.Key, set.Value.Length, null);
+              foreach (string each in set.Value)
+              {
+                string burst = each; int i = Array.IndexOf(EffectEngine.Bursts, burst);
                 var b = Button(burst, false, delegate { if (preview != null) preview.Effects.Burst(burst); });
-                if (i < Keys) b.ToolTip = "Ctrl+Alt+" + (i + 1) + " when shortcuts are on"; bursts.Add(b); once.Children.Add(b);
+                bursts.Add(b);
+                Action name = delegate
+                {
+                    int k = Hotkey(burst); bool own = settings.Hotkeys.ContainsKey(burst) && k != 0; b.Content = burst + (own ? "  \u00B7  " + HotkeyName(k) : "");
+                    b.ToolTip = k == 0 ? "Right-click to give it a hotkey" : HotkeyName(k) + (settings.EffectShortcuts ? "" : " when hotkeys are on") + ". Right-click to change it"; AutomationProperties.SetName(b, burst); AutomationProperties.SetHelpText(b, (string)b.ToolTip);
+                };
+                name(); names.Add(name); ToolTipService.SetShowOnDisabled(b, true);
+                // The button is off while the camera is, so what's around it listens.
+                var around = new Border { Background = Brushes.Transparent, Child = b }; once.Children.Add(around);
+                around.MouseRightButtonUp += delegate(object o, Input.MouseButtonEventArgs e) { e.Handled = true; RecordHotkey(burst, rename); };
+                b.KeyDown += delegate(object o, Input.KeyEventArgs e) { if (e.Key == Input.Key.Apps || (e.Key == Input.Key.System && e.SystemKey == Input.Key.F10 && Input.Keyboard.Modifiers == Input.ModifierKeys.Shift)) { e.Handled = true; RecordHotkey(burst, rename); } };
+              }
             }
-            var keys = new CheckBox { Content = "Use Ctrl+Alt+1 to 9 from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 2, 0, 14) };
-            keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); };
+            keys = new CheckBox { Content = "Hotkeys work from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 10, 0, 14) };
+            keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); rename(); };
             fx.Children.Add(keys);
             var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(stay);
-            fx.Children.Add(Text("Use as many as you like together. Santa hat, Reindeer and Crown follow your face.", "Quiet"));
+            fx.Children.Add(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"));
             var lasting = new List<CheckBox>();
             foreach (var set in EffectEngine.Groups)
             {
-              var h = Text(set.Key, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, 12, 0, 2); fx.Children.Add(h); var some = new WrapPanel(); fx.Children.Add(some);
+              var here = set.Value; Action count; var some = Menu(fx, "keep " + set.Key, set.Key, here.Length, delegate { return here.Count(settings.Effects.Contains); }, out count);
               foreach (string each in set.Value)
               {
                 string name = each;
@@ -1030,7 +1099,7 @@ namespace Deskside
                 {
                     settings.Effects.Remove(name); if (c.IsChecked == true) settings.Effects.Add(name);
                     if (preview != null) preview.Effects.On = settings.Effects.ToArray();
-                    saveSoon.Stop(); saveSoon.Start();
+                    count(); saveSoon.Stop(); saveSoon.Start();
                 };
                 c.Checked += flick; c.Unchecked += flick; lasting.Add(c); some.Children.Add(c);
               }
@@ -1050,17 +1119,18 @@ namespace Deskside
             };
             fill = delegate
             {
-                chips.Children.Clear(); rows.Children.Clear();
+                chips.Children.Clear(); rows.Children.Clear(); var folds = new List<Action>(); Action refold = delegate { foreach (var a in folds) a(); };
                 foreach (var set in new[] { new { Name = "Everyday", All = Filter.BuiltIn.AsEnumerable() }, new { Name = "Christmas", All = Filter.Christmas.AsEnumerable() }, new { Name = "My filters", All = settings.Filters.OrderBy(p => p.Key).AsEnumerable() } })
                 {
                   if (!set.All.Any()) continue;
-                  foreach (var to in new Panel[] { chips, rows }) { var h = Text(set.Name, null); h.FontWeight = FontWeights.SemiBold; h.Margin = new Thickness(0, to.Children.Count == 0 ? 0 : 8, 0, 6); to.Children.Add(h); }
-                  var some = new WrapPanel(); chips.Children.Add(some);
+                  var plain = new Filter(); var all = set.All.Where(x => !x.Value.Same(plain)).ToList(); Func<int> used = delegate { return all.Any(x => x.Value.Same(filter)) ? 1 : 0; };
+                  var some = new WrapPanel { Margin = new Thickness(4, 2, 0, 8) }; folds.Add(Menu(chips, some, "filter " + set.Name, set.Name, all.Count, " filters", used, refold));
+                  var list = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; folds.Add(Menu(rows, list, "filter " + set.Name, set.Name, all.Count, " filters", used, refold));
                   foreach (var each in set.All)
                   {
                     var f = each.Value; string name = each.Key; bool mine = settings.Filters.ContainsKey(name) && settings.Filters[name] == f, on = f.Same(filter);
                     Action choose = delegate { use(f.Copy()); foreach (var s in sliders) s(); fill(); };
-                    var line = new DockPanel(); rows.Children.Add(line);
+                    var line = new DockPanel(); list.Children.Add(line);
                     if (mine)
                     {
                         var drop = Button("\u00D7", false, delegate { settings.Filters.Remove(name); Try(settings.Save); fill(); });
@@ -1268,12 +1338,106 @@ namespace Deskside
 
         // Only held while the camera is on, so other apps can use these keys the rest of the time.
         const int Keys = 9;
+
+        // A hotkey is one number: the modifiers (1 Alt, 2 Ctrl, 4 Shift) above the key's own code. 0 means none.
+        int Hotkey(string effect)
+        {
+            int k; if (settings.Hotkeys.TryGetValue(effect, out k)) return k;
+            int i = Array.IndexOf(EffectEngine.Bursts, effect); return i >= 0 && i < Keys ? 0x30031 + i : 0;
+        }
+
+        [DllImport("user32.dll")] static extern int MapVirtualKey(int code, int kind);
+        internal static string HotkeyName(int k)
+        {
+            if (k == 0) return "None"; int key = k & 0xFFFF, on = k >> 16, sign = MapVirtualKey(key, 2) & 0xFFFF;
+            string name = key >= 0x70 && key <= 0x87 ? "F" + (key - 0x6F) : key >= 0x60 && key <= 0x69 ? "Num " + (key - 0x60) : key >= 0x6A && key <= 0x6F ? "Num " + (char)sign : sign > 32 ? ((char)sign).ToString() : Input.KeyInterop.KeyFromVirtualKey(key).ToString();
+            return ((on & 2) != 0 ? "Ctrl+" : "") + ((on & 1) != 0 ? "Alt+" : "") + ((on & 4) != 0 ? "Shift+" : "") + name;
+        }
+
+        // What's wrong with a hotkey, or null. A plain key would stop working for typing everywhere else.
+        internal static string HotkeyProblem(int k)
+        {
+            int key = k & 0xFFFF, on = k >> 16;
+            if ((on & 3) == 0 && !(key >= 0x70 && key <= 0x87)) return "Add Ctrl or Alt, or use a function key such as F8. Otherwise it would get in the way of typing.";
+            return k == 0x3004D ? "Ctrl+Alt+M is kept for muting the microphone." : null;
+        }
+
         void EffectKeys(bool on)
         {
-            IntPtr h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return;
-            int taken = 0;
-            for (int i = 0; i < Keys; i++) { UnregisterHotKey(h, 10 + i); if (on && !RegisterHotKey(h, 10 + i, 0x4003, 0x31 + i)) taken++; }
-            if (taken > 0) Say("Another app already uses " + (taken == 1 ? "one" : "some") + " of the Ctrl+Alt+1 to 9 shortcuts, so not all of them will work.");
+            IntPtr h = new WindowInteropHelper(this).Handle; if (h == IntPtr.Zero) return; var taken = new List<string>();
+            for (int i = 0; i < EffectEngine.Bursts.Length; i++)
+            {
+                UnregisterHotKey(h, 10 + i); int k = Hotkey(EffectEngine.Bursts[i]);
+                if (on && k != 0 && !RegisterHotKey(h, 10 + i, k >> 16 | 0x4000, k & 0xFFFF)) taken.Add(HotkeyName(k));
+            }
+            if (taken.Count > 0) Say("Another app already uses " + string.Join(", ", taken) + ", so " + (taken.Count == 1 ? "that hotkey won't" : "those hotkeys won't") + " work here.");
+        }
+
+        // Opens over the window: press the keys, then save. Undo steps back, also past the last save.
+        readonly Dictionary<string, int> hotkeyPast = new Dictionary<string, int>();
+        internal void RecordHotkey(string effect, Action changed)
+        {
+            if (popup != null) return;
+            IntPtr h = new WindowInteropHelper(this).Handle; int now = Hotkey(effect), before; var steps = new Stack<int>(); if (hotkeyPast.TryGetValue(effect, out before) && before != now) steps.Push(before);
+            // Pause the ones in use, or pressing them here would set them off instead.
+            EffectKeys(false); UnregisterHotKey(h, 1); var from = Input.Keyboard.FocusedElement;
+            var title = Text("Hotkey for " + effect, "Title"); title.FontSize = 22;
+            var sub = Text("Press the keys you want, for example Ctrl+Shift+F or F8. It works from any app while your camera is on.", "Quiet"); sub.Margin = new Thickness(0, 4, 0, 14);
+            var press = Button("", false, delegate { }); press.Height = 64; press.Margin = new Thickness(0); press.FontSize = 20; press.FontWeight = FontWeights.SemiBold; press.HorizontalAlignment = HorizontalAlignment.Stretch;
+            var tip = Text("", "Quiet"); tip.MinHeight = 38; tip.Margin = new Thickness(0, 10, 0, 6); AutomationProperties.SetLiveSetting(tip, AutomationLiveSetting.Polite);
+            Button undoKey = null, remove = null, save = null, cancel = null; Action show = null;
+            Func<int, string> owner = delegate(int k) { return k == 0 ? null : EffectEngine.Bursts.FirstOrDefault(n => n != effect && Hotkey(n) == k); };
+            show = delegate
+            {
+                press.Content = now == 0 ? "No hotkey" : HotkeyName(now); string bad = now == 0 ? null : HotkeyProblem(now), other = owner(now);
+                tip.Text = bad ?? (other != null ? other + " uses this now. Saving moves it to " + effect + "." : now == 0 ? "" : "Press other keys to change it.");
+                save.IsEnabled = bad == null; undoKey.IsEnabled = steps.Count > 0; remove.IsEnabled = now != 0; AutomationProperties.SetName(press, "Hotkey: " + press.Content + ". Press the keys you want.");
+            };
+            Action<int> set = delegate(int k) { if (k != now) { steps.Push(now); now = k; } show(); };
+            Action close = delegate
+            {
+                layers.Children.Remove(popup); popup = null; Input.KeyboardNavigation.SetTabNavigation(body, Input.KeyboardNavigationMode.Continue);
+                if (settings.MuteShortcut) SetShortcut(true); EffectKeys(settings.EffectShortcuts && live != null); if (from != null) from.Focus();
+            };
+            undoKey = Button("Undo", false, delegate { if (steps.Count > 0) now = steps.Pop(); show(); }); remove = Button("Remove", false, delegate { set(0); }); cancel = Button("Cancel", false, delegate { close(); });
+            save = Button("Save", true, delegate
+            {
+                int was = Hotkey(effect); if (now == was) { close(); return; }
+                if (now != 0)
+                {
+                    // Try it for real: another app may have it.
+                    if (!RegisterHotKey(h, 9, now >> 16 | 0x4000, now & 0xFFFF)) { tip.Text = "Another app already uses " + HotkeyName(now) + ". Try different keys."; return; }
+                    UnregisterHotKey(h, 9);
+                }
+                var old = new Dictionary<string, int>(settings.Hotkeys); bool wasOn = settings.EffectShortcuts; string other = owner(now);
+                if (other != null) settings.Hotkeys[other] = 0; settings.Hotkeys[effect] = now; hotkeyPast[effect] = was; if (now != 0) settings.EffectShortcuts = true;
+                Try(settings.Save); close(); changed();
+                Say(now == 0 ? effect + " no longer has a hotkey." : effect + " now plays with " + HotkeyName(now) + ".", delegate
+                {
+                    settings.Hotkeys = old; settings.EffectShortcuts = wasOn; hotkeyPast.Remove(effect); Try(settings.Save); EffectKeys(wasOn && live != null); changed();
+                });
+            });
+            cancel.IsCancel = true;
+            press.PreviewKeyDown += delegate(object o, Input.KeyEventArgs e)
+            {
+                var key = e.Key == Input.Key.System ? e.SystemKey : e.Key == Input.Key.ImeProcessed ? e.ImeProcessedKey : e.Key; var with = Input.Keyboard.Modifiers;
+                // Leave the keys that move around the window alone.
+                if ((with & ~Input.ModifierKeys.Shift) == 0 && (key == Input.Key.Tab || key == Input.Key.Escape)) return;
+                e.Handled = true; if (e.IsRepeat || key == Input.Key.LWin || key == Input.Key.RWin || (with & Input.ModifierKeys.Windows) != 0) return;
+                int on = ((with & Input.ModifierKeys.Alt) != 0 ? 1 : 0) | ((with & Input.ModifierKeys.Control) != 0 ? 2 : 0) | ((with & Input.ModifierKeys.Shift) != 0 ? 4 : 0);
+                if (key == Input.Key.LeftCtrl || key == Input.Key.RightCtrl || key == Input.Key.LeftAlt || key == Input.Key.RightAlt || key == Input.Key.LeftShift || key == Input.Key.RightShift)
+                { press.Content = ((on & 2) != 0 ? "Ctrl+" : "") + ((on & 1) != 0 ? "Alt+" : "") + ((on & 4) != 0 ? "Shift+" : "") + "..."; return; }
+                int code = Input.KeyInterop.VirtualKeyFromKey(key); if (code != 0) set(on << 16 | code);
+            };
+            press.PreviewKeyUp += delegate(object o, Input.KeyEventArgs e) { if (((string)press.Content).EndsWith("...") && Input.Keyboard.Modifiers == Input.ModifierKeys.None) show(); };
+            var left = new WrapPanel(); left.Children.Add(undoKey); left.Children.Add(remove); var right = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right }; right.Children.Add(cancel); right.Children.Add(save);
+            var row = new DockPanel(); DockPanel.SetDock(left, Dock.Left); row.Children.Add(left); row.Children.Add(right);
+            var all = new StackPanel(); foreach (var part in new UIElement[] { title, sub, press, tip, row }) all.Children.Add(part);
+            var box = new Border { Child = all, MaxWidth = 480, Margin = new Thickness(16), Padding = new Thickness(22, 20, 22, 18), CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            box.SetResourceReference(Border.BackgroundProperty, "Panel"); box.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            popup = new Border { Background = new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)), Child = box };
+            Input.KeyboardNavigation.SetTabNavigation(popup, Input.KeyboardNavigationMode.Cycle); Input.KeyboardNavigation.SetTabNavigation(body, Input.KeyboardNavigationMode.None);
+            show(); layers.Children.Add(popup); press.Loaded += delegate { press.Focus(); };
         }
 
         bool SetShortcut(bool on)
@@ -1457,6 +1621,24 @@ namespace Deskside
                 var json = new JavaScriptSerializer(); var s = new Settings(); s.Framings["c"] = new Framing().ZoomTo(2).Drag(0.1, 0); s.Quality["c"] = new VideoMode { Width = 1920, Height = 1080, Fps = 30 };
                 var b = json.Deserialize<Settings>(json.Serialize(s)); return b.Framings["c"].X == s.Framings["c"].X && b.Quality["c"].Same(s.Quality["c"]) ? null : "lost";
             });
+            // Someone walks from arm's length to the back of the room and returns.
+            check("zoom lock: the face keeps its size while moving away and back", delegate
+            {
+                var op = new Operator(new Framing().ZoomTo(1.5)); double start = 0, low = 9, high = 0;
+                for (int i = 0; i < 30 * 40; i++)
+                {
+                    double t = i / 30.0, size = t < 5 ? 0.2 : t < 15 ? 0.2 - 0.012 * (t - 5) : t < 25 ? 0.08 : t < 35 ? 0.08 + 0.012 * (t - 25) : 0.2;
+                    var at = op.Next(new FaceFinder.Face { X = 0.5, Y = 0.5, Size = size, Seen = t }, 1.5, t, true); double shown = size * at.Zoom;
+                    if (i == 120) start = shown; if (i > 120) { low = Math.Min(low, shown / start); high = Math.Max(high, shown / start); }
+                }
+                return low > 0.85 && high < 1.15 ? null : "between " + low.ToString("0.00") + " and " + high.ToString("0.00") + " of its size";
+            });
+            check("zoom lock: stays put when the face is lost", delegate
+            {
+                var op = new Operator(new Framing().ZoomTo(2)); var seen = new FaceFinder.Face { X = 0.6, Y = 0.5, Size = 0.15 }; Framing a = null, b = null;
+                for (int i = 0; i < 600; i++) { double t = i / 30.0; if (t < 5) seen.Seen = t; b = op.Next(seen, 2, t, true); if (i == 150) a = b; }
+                return Math.Abs(a.Zoom - b.Zoom) < 0.05 && Math.Abs(a.X - b.X) < 0.02 ? null : a.Zoom + " became " + b.Zoom;
+            });
             // The heaviest everyday mix at 1080p has to fit in the 33 ms between pictures.
             foreach (string each in new[] { "", "Kaleidoscope", "Old TV" })
             {
@@ -1478,6 +1660,7 @@ namespace Deskside
         static void EffectChecks(Action<string, Func<string>> check, StringBuilder log)
         {
             const int w = 1280, h = 720; var card = TestCard(w, h);
+            check("every special effect is in one menu", delegate { return EffectEngine.BurstGroups.SelectMany(g => g.Value).OrderBy(n => n).SequenceEqual(EffectEngine.Bursts.OrderBy(n => n)) ? null : "missing or twice"; });
             check("every effect has its drawing", delegate { var e = new EffectEngine(); return EffectEngine.Lasting.Concat(EffectEngine.Bursts).FirstOrDefault(n => !e.Draws(n)); });
             check("no effects leaves the picture untouched", delegate { var p = (byte[])card.Clone(); new EffectEngine().Apply(p, w, h, 1); return p.SequenceEqual(card) ? null : "changed"; });
             foreach (var each in EffectEngine.Lasting.Concat(EffectEngine.Bursts))
@@ -1501,7 +1684,8 @@ namespace Deskside
                     total /= n - 2;
                     if (!changed) return "nothing drawn";
                     if (burst) { var after = (byte[])card.Clone(); e.Apply(after, w, h, 9); if (!after.SequenceEqual(card)) return "never ended"; }
-                    return total < 25 ? null : total.ToString("0.0") + " ms average";
+                    // Nothing may freeze the picture either, however good the average.
+                    return total >= 25 ? total.ToString("0.0") + " ms average" : worst > 250 ? "froze for " + worst.ToString("0") + " ms" : null;
                 });
                 log.AppendLine("        " + total.ToString("0.0") + " ms average, " + worst.ToString("0.0") + " ms worst");
             }

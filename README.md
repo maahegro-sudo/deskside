@@ -1,29 +1,29 @@
 # Deskside
 
-**A free webcam studio and device control app for Windows.** Add live effects and filters, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
+**A free webcam app for Windows with face filters, effects and a virtual camera.** Wear hats, sunglasses and funny faces, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
 
 Made by Claude, prompted by Hegro.
 
 **[Download the latest version](../../releases/latest)** · [Set it up](#set-it-up) · [Use it in Discord or OBS](#use-it-in-discord-obs-and-other-apps) · [Questions](#questions)
 
-![Deskside showing a webcam picture with a Santa hat, garland and snow](docs/main.png)
+![Deskside showing a webcam picture with a cowboy hat, sunglasses and raining money](docs/main.png)
 
 *The person in these pictures is a drawing, and the device names are examples.*
 
 ## Works with
 
-- **Cameras:** most USB and built-in webcams that Windows recognizes. The lens and picture controls you see depend on what your camera supports.
-- **Apps:** Discord, OBS and most other Windows programs that let you pick a camera. They see a camera named **Deskside Camera**.
+- **Cameras:** most USB and built-in webcams that Windows recognizes, and many cameras made by other apps, such as phone cameras. The lens and picture controls you see depend on what your camera supports.
+- **Apps:** Discord, OBS and most other Windows programs that let you pick a camera. They see a camera named **Deskside Camera**. With two or more webcams, each also gets its own entry.
 - **Windows:** 64-bit Windows 10 or 11.
 
 ## Features
 
 ### Camera
 
-- Pick the resolution and frame rate, up to 1080p and 60 frames a second if your camera offers it
+- Pick the resolution and frame rate, up to 4K and more than 60 frames a second, if your camera offers it
 - Zoom in, then drag the picture to move around
 - **Follow my face** keeps you in the middle as you move
-- **Lock the zoom** keeps the same zoom while following you, even when you move far away
+- **Lock the zoom** keeps your face the same size: it zooms in as you move back and out as you come closer, up to 400%
 - Focus, exposure, brightness, contrast, white balance and more, with a reset button
 - Save your favorite settings as looks, take photos, and open the picture in its own window
 
@@ -31,25 +31,37 @@ Made by Claude, prompted by Hegro.
 
 ### Effects
 
-Turn on as many of the 41 lasting effects as you like together. Santa hat, Reindeer and Crown follow your head.
+Turn on as many of the 95 lasting effects as you like together. Hats, glasses, masks and faces follow your head and lean with it.
 
-![The effects card, sorted into Christmas, Nature, Light, Fun and Picture styles](docs/effects.png)
+![The effects, sorted into menus that fold open and closed](docs/effects.png)
 
-**Christmas**
+**Hats**
 
-![Christmas lights, Garland, Hanging baubles, Santa's sleigh, Santa hat, Reindeer, Frosted window and Snow](docs/effects-christmas.png)
+![Cowboy hat, Top hat, Baseball cap, Beanie, Party hat, Chef hat, Wizard hat, Sombrero, Viking helmet, Graduation cap, Crown, Flower crown, Headphones and Space helmet](docs/effects-hats.png)
 
-**Nature**
+**Glasses and masks**
 
-![Rain, Falling leaves, Cherry blossom, Butterflies, Fireflies, Underwater, Aurora and Drifting fog](docs/effects-nature.png)
+![Sunglasses, Heart glasses, Star glasses, Big glasses, 3D glasses, Ski goggles, Funny disguise, Party mask, Money eyes, Laser eyes, Moustache and Beard](docs/effects-glasses-and-masks.png)
 
-**Light**
+**Faces**
 
-![Bokeh lights, Sparkles, Embers, Light leaks, Disco lights, Neon frame and Starfield](docs/effects-light.png)
+![Clown, Cat, Dog, Bunny, Panda, Mouse, Tiger, Pig, Unicorn, Pirate, Skeleton, Devil, Angel, Lovestruck and Dizzy stars](docs/effects-faces.png)
 
 **Fun**
 
-![Floating hearts, Music notes, Crown and Code rain](docs/effects-fun.png)
+![Raining money, Floating hearts, Music notes, Soap bubbles, Paper planes, Sky lanterns and Code rain](docs/effects-fun.png)
+
+**Christmas**
+
+![Christmas lights, Garland, Hanging baubles, Santa's sleigh, Santa hat, Reindeer, Elf, Snowman, Christmas treats, Frosted window and Snow](docs/effects-christmas.png)
+
+**Nature**
+
+![Rain, Thunderstorm, Falling leaves, Cherry blossom, Falling flowers, Dandelion seeds, Butterflies, Fireflies, Jellyfish, Underwater, Aurora and Drifting fog](docs/effects-nature.png)
+
+**Light**
+
+![Bokeh lights, Sparkles, Embers, Light leaks, Disco lights, Neon frame, Starfield, Laser show, Fire frame and Neon grid](docs/effects-light.png)
 
 <details>
 <summary><b>Picture styles</b></summary>
@@ -58,9 +70,13 @@ Turn on as many of the 41 lasting effects as you like together. Santa hat, Reind
 
 </details>
 
-**Special effects** play once when you press them. The first nine can have shortcuts, Ctrl+Alt+1 to 9, that work from any app.
+**Special effects** play once when you press them. There are 22.
 
-![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins and Rose petals](docs/effects-bursts.png)
+![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed and Flower burst](docs/effects-bursts.png)
+
+**Hotkeys of your own:** right-click a special effect, press the keys you want and save. It then works from any app while your camera is on. The first nine start out as Ctrl+Alt+1 to 9 once you turn hotkeys on.
+
+![Recording a hotkey, with Undo, Remove, Cancel and Save](docs/hotkey.png)
 
 ### Filters
 
@@ -82,9 +98,17 @@ Nine everyday filters and eight Christmas ones. You can also mix your own and sa
 - A What's new pop-up shows what changed after an update.
 - Your settings are remembered. You can change all of this in Settings.
 
-| Compact mode | What's new |
-| --- | --- |
-| ![Compact mode](docs/compact.png) | ![The What's new pop-up](docs/whats-new.png) |
+### Compact mode
+
+The whole camera page in a small window, with the picture always in view.
+
+| Adjustments | Effects | Hats and faces |
+| --- | --- | --- |
+| ![Compact mode with the lens controls](docs/compact.png) | ![Compact mode with the special effects](docs/compact-effects.png) | ![Compact mode with the hats](docs/compact-faces.png) |
+
+| Filters | Video | What's new |
+| --- | --- | --- |
+| ![Compact mode with the filters](docs/compact-filters.png) | ![Compact mode with zoom and tracking](docs/compact-video.png) | ![The What's new pop-up](docs/whats-new.png) |
 
 ## Set it up
 
@@ -98,7 +122,7 @@ After that, Deskside updates itself.
 
 ## Use it in Discord, OBS and other apps
 
-First, turn on **Use in Discord, OBS and other apps** under the preview, and leave the preview on. You can close the window.
+First, turn on **Use in Discord, OBS and other apps** under the preview. Your webcam turns on when an app asks for it, and off again afterwards. You can close the window, but keep Deskside running by the clock.
 
 **Discord**
 
@@ -113,6 +137,8 @@ First, turn on **Use in Discord, OBS and other apps** under the preview, and lea
 
 **Other apps:** pick **Deskside Camera** in their camera settings.
 
+**Two or more webcams:** Deskside Camera shows the one you used last. To choose one, pick its own entry instead, such as **Deskside - HD Webcam**. One webcam runs at a time.
+
 If it isn't listed, close that app completely and open it again.
 
 ## Questions
@@ -121,9 +147,11 @@ If it isn't listed, close that app completely and open it again.
 
 **The other app says the camera is in use.** Most webcams work in one app at a time. Pick Deskside Camera there instead of the webcam itself.
 
-**Effects don't show in my call.** The app is probably using the webcam directly. Pick Deskside Camera, and check that the preview is on.
+**Effects don't show in my call.** The app is probably using the webcam directly. Pick Deskside Camera instead.
 
-**The picture is slow.** Webcams often slow down in dim light. Try more light, 720p or fewer effects.
+**The other app shows "Open Deskside" or "Starting your camera".** Check that Deskside is running and turn on the preview. If that doesn't help, close the other app completely and open it again. Do this once after updating from version 1.4.4 or older.
+
+**The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC.
 
 **Is my picture sent anywhere?** Not by Deskside. Faces are found on your PC. Deskside only goes online for updates and their release notes.
 

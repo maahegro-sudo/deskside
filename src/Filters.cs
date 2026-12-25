@@ -73,8 +73,8 @@ namespace Deskside
             if (soft == null || soft.Length != count) { soft = new byte[count]; spare = new byte[count]; }
             int pixel = f.Get("pixel"), blur = f.Get("blur"), glow = f.Get("glow");
             if (pixel > 0) Pixelate(px, width, height, 2 + pixel * Math.Max(1, width / 26) / 100);
-            if (blur > 0) { Blur(px, px, width, height, 1 + blur * width / 5000); }
-            if (glow > 0) Blur(px, soft, width, height, Math.Max(2, width / 50));
+            if (blur > 0) { Soften(px, px, width, height, 1 + blur * width / 5000); }
+            if (glow > 0) Soften(px, soft, width, height, Math.Max(2, width / 50));
 
             // Per-channel tone curves, worked out once per frame.
             double light = f.Get("light") * 0.7, contrast = f.Get("contrast") / 100.0, warm = f.Get("warmth") * 0.35, tint = f.Get("tint") * 0.3, fade = f.Get("fade") / 100.0;
@@ -163,6 +163,43 @@ namespace Deskside
                     int x1 = Math.Min(w, x0 + size), y0 = by * size, y1 = Math.Min(h, y0 + size), b = 0, g = 0, r = 0, n = (x1 - x0) * (y1 - y0);
                     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { int i = (y * w + x) * 4; b += px[i]; g += px[i + 1]; r += px[i + 2]; }
                     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { int i = (y * w + x) * 4; px[i] = (byte)(b / n); px[i + 1] = (byte)(g / n); px[i + 2] = (byte)(r / n); }
+                }
+            });
+        }
+
+        // A wide blur looks the same worked out on a smaller copy, and takes a fraction of the time.
+        byte[] little;
+        unsafe void Soften(byte[] from, byte[] to, int w, int h, int radius)
+        {
+            int by = radius >= 16 ? 4 : radius >= 6 ? 2 : 1; if (by == 1) { Blur(from, to, w, h, radius); return; }
+            int W = (w + by - 1) / by, H = (h + by - 1) / by; if (little == null || little.Length != W * H * 4) little = new byte[W * H * 4];
+            Parallel.For(0, H, Y =>
+            {
+                fixed (byte* a = from, b = little)
+                {
+                    int y0 = Y * by, y1 = Math.Min(h, y0 + by);
+                    for (int X = 0; X < W; X++)
+                    {
+                        int x0 = X * by, x1 = Math.Min(w, x0 + by), n = (x1 - x0) * (y1 - y0), s0 = 0, s1 = 0, s2 = 0;
+                        for (int y = y0; y < y1; y++) { byte* p = a + ((long)y * w + x0) * 4; for (int x = x0; x < x1; x++, p += 4) { s0 += p[0]; s1 += p[1]; s2 += p[2]; } }
+                        byte* q = b + (Y * W + X) * 4; q[0] = (byte)(s0 / n); q[1] = (byte)(s1 / n); q[2] = (byte)(s2 / n); q[3] = 255;
+                    }
+                }
+            });
+            Blur(little, little, W, H, Math.Max(1, (radius + by / 2) / by));
+            // Back up to size, blending between neighbours so no blocks show.
+            Parallel.For(0, h, y =>
+            {
+                fixed (byte* a = little, b = to)
+                {
+                    int fy = Math.Max(0, (2 * y + 1) * 128 / by - 128), Y = Math.Min(H - 1, fy >> 8), Y2 = Math.Min(H - 1, Y + 1); fy &= 255;
+                    byte* up = a + (long)Y * W * 4, low = a + (long)Y2 * W * 4, o = b + (long)y * w * 4;
+                    for (int x = 0; x < w; x++, o += 4)
+                    {
+                        int fx = Math.Max(0, (2 * x + 1) * 128 / by - 128), X = Math.Min(W - 1, fx >> 8), l = X * 4, m = Math.Min(W - 1, X + 1) * 4; fx &= 255;
+                        for (int c = 0; c < 3; c++) o[c] = (byte)(((up[l + c] * (256 - fx) + up[m + c] * fx) * (256 - fy) + (low[l + c] * (256 - fx) + low[m + c] * fx) * fy + 32768) >> 16);
+                        o[3] = 255;
+                    }
                 }
             });
         }

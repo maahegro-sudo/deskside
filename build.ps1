@@ -34,7 +34,9 @@ if (-not (Test-Path $icon)) {
     $w.Close()
 }
 
-Invoke-Compiler 'camera' @('/target:library', '/platform:anycpu', '/unsafe', "/out:$PSScriptRoot\DesksideCamera.dll", "/reference:$net\System.Drawing.dll", "$src\camera\*.cs", "$src\FramePipe.cs", "$src\Scaler.cs")
+Invoke-Compiler 'camera' @('/target:library', '/platform:anycpu', '/unsafe', "/out:$PSScriptRoot\DesksideCamera2.dll", "/reference:$net\System.Drawing.dll", "$src\camera\*.cs", "$src\FramePipe.cs", "$src\Scaler.cs")
+# Apps keep a loaded camera by the name it was built with, so change this number whenever the camera changes. The file keeps its name.
+Move-Item -Force "$PSScriptRoot\DesksideCamera2.dll" "$PSScriptRoot\DesksideCamera.dll"
 # The face detector is part of Windows; these files describe it to the compiler.
 $windows = ('Media', 'Graphics', 'Foundation', 'Storage' | ForEach-Object { "/reference:$env:WINDIR\System32\WinMetadata\Windows.$_.winmd" }) + "/reference:$net\System.Runtime.dll" + "/reference:$net\System.Runtime.InteropServices.WindowsRuntime.dll"
 # GitHub writes what changed here, so the app can show it without a connection.

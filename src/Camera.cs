@@ -132,10 +132,12 @@ namespace Deskside
     class Offer
     {
         public int Index, Width, Height, Kind;   // kind 0: uncompressed, 1: Motion JPEG, 2: anything else
-        public long Shortest, Longest;           // time per frame, in 100 ns units
-        public bool Fits(VideoMode m) { long t = 10000000 / m.Fps; return Width == m.Width && Height == m.Height && Shortest <= t * 1.005 && Longest >= t * 0.995; }
+        public bool Newer; public long Shortest, Longest;           // time per frame, in 100 ns units
+        public bool Fits(VideoMode m) { long t = 10000000 / m.Fps; return Width == m.Width && Height == m.Height && Shortest <= t * 1.01 && Longest >= t * 0.99; }
 
-        static readonly Guid videoInfo = new Guid("05589F80-C356-11CE-BF01-00AA0055595A");
+        static readonly Guid videoInfo = new Guid("05589F80-C356-11CE-BF01-00AA0055595A"), videoInfo2 = new Guid("F72A76A0-EB0A-11D0-ACE4-0000C0CC16BA");
+        // Some cameras describe their pictures in a newer, longer form, with the size further along.
+        internal static int SizeAt(MediaType t) { return t.Format == videoInfo && t.FormatLength >= 88 ? 52 : t.Format == videoInfo2 && t.FormatLength >= 112 ? 76 : 0; }
         static readonly string[] raw = { "32595559-0000-0010-8000-00AA00389B71", "3231564E-0000-0010-8000-00AA00389B71", "30323449-0000-0010-8000-00AA00389B71", "E436EB7D-524F-11CE-9F53-0020AF0BA770" };
 
         internal static IAMStreamConfig Config(object builder, object source)
@@ -156,10 +158,10 @@ namespace Deskside
                 {
                     IntPtr p; if (config.GetStreamCaps(i, out p, caps) != 0) continue;
                     var t = (MediaType)Marshal.PtrToStructure(p, typeof(MediaType));
-                    if (t.FormatLength >= 88 && t.Format == videoInfo)
+                    int at = SizeAt(t); if (at > 0)
                     {
                         string sub = t.Sub.ToString().ToUpperInvariant();
-                        found.Add(new Offer { Index = i, Width = Marshal.ReadInt32(t.FormatData, 52), Height = Math.Abs(Marshal.ReadInt32(t.FormatData, 56)),
+                        found.Add(new Offer { Index = i, Newer = at > 52, Width = Marshal.ReadInt32(t.FormatData, at), Height = Math.Abs(Marshal.ReadInt32(t.FormatData, at + 4)),
                             Shortest = Marshal.ReadInt64(caps, 104), Longest = Marshal.ReadInt64(caps, 112), Kind = raw.Contains(sub) ? 0 : sub.StartsWith("47504A4D") ? 1 : 2 });
                         if (mode != null) { Marshal.WriteInt64(t.FormatData, 40, 10000000 / mode.Fps); accepted = config.SetFormat(p) == 0; }
                     }
@@ -231,19 +233,26 @@ namespace Deskside
             }
         }
 
-        // The sizes and frame rates worth offering: up to 1080p, the widest shape at each height. Does not start the camera.
+        // The sizes and frame rates worth offering: up to 4K, the widest shape at each height. Does not start the camera.
         public List<VideoMode> Modes()
         {
             var modes = new List<VideoMode>(); if (filter == null) return modes;
             object builder = new CaptureBuilderCom(); bool _;
             try
             {
-                var offers = Offer.Read(Offer.Config(builder, filter), 0, null, out _).Where(o => o.Width <= 1920 && o.Height <= 1080).ToList();
-                foreach (int height in new[] { 1080, 720, 480, 360 })
+                var offers = Offer.Read(Offer.Config(builder, filter), 0, null, out _).Where(o => o.Width <= 3840 && o.Height <= 2160).ToList();
+                // The usual sizes, plus anything larger. A camera with none of those gets everything it has.
+                var heights = offers.Select(o => o.Height).Distinct().OrderByDescending(n => n).ToList(); var usual = heights.Where(n => n >= 1080 || n == 720 || n == 480 || n == 360).ToList();
+                foreach (int height in usual.Count > 0 ? usual : heights)
                 {
                     var here = offers.Where(o => o.Height == height).ToList(); if (here.Count == 0) continue;
                     int width = here.Max(o => o.Width);
-                    foreach (int fps in new[] { 60, 30, 24, 15 }) { var m = new VideoMode { Width = width, Height = height, Fps = fps }; if (here.Any(o => o.Fits(m))) modes.Add(m); }
+                    foreach (int fps in new[] { 240, 180, 165, 144, 120, 100, 90, 60, 50, 30, 25, 24, 20, 15, 10, 5 })
+                    {
+                        var m = new VideoMode { Width = width, Height = height, Fps = fps }; if (!here.Any(o => o.Fits(m))) continue;
+                        // In-between and very low rates only matter when there is nothing better.
+                        bool common = fps >= 60 && fps != 100 || fps == 30 || fps == 24 || fps == 15; if (common || !modes.Any(o => o.Height == height && o.Fps >= 24)) modes.Add(m);
+                    }
                 }
             }
             finally { Marshal.ReleaseComObject(builder); }
@@ -277,9 +286,10 @@ namespace Deskside
         public volatile Framing Framing = new Framing();
         public volatile Framing Shown = new Framing();   // what the last picture used
         public volatile bool LockZoom;                   // keep the zoom when the face is lost
-        volatile FaceFinder finder; Operator guide; volatile bool following; double hatX, hatY, hatSize, hatAlpha, hatTime;
+        volatile FaceFinder finder; Operator guide; volatile bool following; double hatX, hatY, hatSize, hatAlpha, hatTime, hatTilt;
         public volatile int Count;          // frames so far
         public readonly EffectEngine Effects = new EffectEngine();
+        public volatile int Entry;          // which of the shared cameras this webcam is, 0 when it is the only one
         public volatile FramePipe Pipe;     // set while other apps may use Deskside Camera
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         public Action<byte[]> FrameReady;   // called on the camera's thread
@@ -305,7 +315,7 @@ namespace Deskside
                 foreach (var mode in new[] { want, new VideoMode { Width = 1280, Height = 720, Fps = 30 }, new VideoMode { Width = 640, Height = 480, Fps = 30 } })
                 {
                     if (mode == null) continue;
-                    foreach (var offer in offers.Where(o => o.Fits(mode)).OrderBy(o => o.Kind))
+                    foreach (var offer in offers.Where(o => o.Fits(mode)).OrderBy(o => o.Kind).ThenBy(o => o.Newer))
                     {
                         Offer.Read(config, offer.Index, mode, out ok); if (!ok) continue;
                         made = ((ICaptureGraphBuilder2)builder).RenderStream(ref capture, ref video, source, (IBaseFilter)grabber, (IBaseFilter)sink);
@@ -314,10 +324,13 @@ namespace Deskside
                     if (made >= 0) break;
                 }
                 if (made < 0) made = ((ICaptureGraphBuilder2)builder).RenderStream(ref capture, ref video, source, (IBaseFilter)grabber, (IBaseFilter)sink);
+                // A few cameras only have an output meant for previews.
+                if (made < 0) { Guid watch = new Guid("FB6C4282-0353-11D1-905F-0000C0CC16BA"); int other = ((ICaptureGraphBuilder2)builder).RenderStream(ref watch, ref video, source, (IBaseFilter)grabber, (IBaseFilter)sink); if (other >= 0) made = other; }
                 Marshal.ThrowExceptionForHR(made);
                 Marshal.ThrowExceptionForHR(((ISampleGrabber)grabber).GetConnectedMediaType(out type));
-                Width = Marshal.ReadInt32(type.FormatData, 52);
-                int h = Marshal.ReadInt32(type.FormatData, 56);
+                int at = Offer.SizeAt(type); if (at == 0) throw new COMException("This camera sends a kind of picture Deskside can't read.");
+                Width = Marshal.ReadInt32(type.FormatData, at);
+                int h = Marshal.ReadInt32(type.FormatData, at + 4);
                 Marshal.FreeCoTaskMem(type.FormatData);
                 bottomUp = h > 0; Height = Math.Abs(h);
                 frame = new byte[Width * Height * 4]; spare = new byte[frame.Length];
@@ -341,10 +354,10 @@ namespace Deskside
         FaceSpot Wear(FaceFinder.Face face, Framing f, double t)
         {
             double dt = Math.Min(0.2, t - hatTime); hatTime = t; if (face == null) return null;
-            bool seen = t - face.Seen < 0.9; if (hatAlpha <= 0 && seen) { hatX = face.X; hatY = face.Y; hatSize = face.Size; }
-            double k = 1 - Math.Exp(-dt * 13), slow = 1 - Math.Exp(-dt * 6); hatX += (face.X - hatX) * k; hatY += (face.Y - hatY) * k; hatSize += (face.Size - hatSize) * slow;
+            bool seen = t - face.Seen < 0.9; if (hatAlpha <= 0 && seen) { hatX = face.X; hatY = face.Y; hatSize = face.Size; hatTilt = face.Tilt; }
+            double k = 1 - Math.Exp(-dt * 13), slow = 1 - Math.Exp(-dt * 6); hatX += (face.X - hatX) * k; hatY += (face.Y - hatY) * k; hatSize += (face.Size - hatSize) * slow; hatTilt += (face.Tilt - hatTilt) * slow;
             hatAlpha = Math.Max(0, Math.Min(1, hatAlpha + (seen ? dt * 5 : -dt * 3)));
-            return new FaceSpot { X = (hatX - f.X) * f.Zoom + 0.5, Y = (hatY - f.Y) * f.Zoom + 0.5, Size = hatSize * f.Zoom, Alpha = hatAlpha };
+            return new FaceSpot { X = (hatX - f.X) * f.Zoom + 0.5, Y = (hatY - f.Y) * f.Zoom + 0.5, Size = hatSize * f.Zoom, Tilt = hatTilt, Alpha = hatAlpha };
         }
 
         public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
@@ -359,7 +372,7 @@ namespace Deskside
             var framing = Framing; bool follow = following, wear = Effects.NeedsFace; double now = clock.Elapsed.TotalSeconds;
             if (follow || wear)
             {
-                if (finder == null) finder = new FaceFinder();
+                if (finder == null) finder = new FaceFinder(); finder.Often = wear;
                 finder.Offer(frame, Width, Height, now); if (follow) framing = guide.Next(finder.Latest, framing.Zoom, now, LockZoom);
             }
             else if (finder != null) { finder.Dispose(); finder = null; }
@@ -368,7 +381,7 @@ namespace Deskside
             if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
             engine.Apply(frame, Width, Height, Filter);
             Effects.Apply(frame, Width, Height, now);
-            var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height);
+            var pipe = Pipe; if (pipe != null) pipe.Write(frame, Width, Height, Entry);
             Count++;
             ready(frame);
             return 0;
@@ -398,7 +411,7 @@ namespace Deskside
 
     static class Cameras
     {
-        public static List<Camera> List(bool withVirtual = false)
+        public static List<Camera> List(bool withOwn = false)
         {
             var found = new List<Camera>();
             Guid category = new Guid("860BB310-5D01-11D0-BD3B-00A0C911CE86"), bagId = typeof(IPropertyBag).GUID;
@@ -410,8 +423,8 @@ namespace Deskside
                 object bag, name = null, path = null;
                 one[0].BindToStorage(null, null, ref bagId, out bag);
                 ((IPropertyBag)bag).Read("FriendlyName", ref name, IntPtr.Zero);
-                // Virtual cameras have no device path and no hardware controls.
-                if (((IPropertyBag)bag).Read("DevicePath", ref path, IntPtr.Zero) != 0 || path == null) { if (!withVirtual) continue; path = "virtual:" + name; }
+                // Cameras made by other apps, such as OBS or a phone, have no device path. Deskside's own are left out, or it would film itself.
+                if (((IPropertyBag)bag).Read("DevicePath", ref path, IntPtr.Zero) != 0 || path == null) { if (!withOwn && (name as string ?? "").StartsWith("Deskside")) continue; path = "virtual:" + name; }
                 found.Add(new Camera { Id = (string)path, Name = (name as string) ?? "Camera", Moniker = one[0] });
             }
             return found;

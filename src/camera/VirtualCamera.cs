@@ -122,19 +122,20 @@ namespace Deskside
     // What this camera offers, all as YUY2. Apps that don't choose get the first.
     static class Format
     {
-        public static readonly Mode[] Modes = { new Mode(1280, 720, 30), new Mode(1920, 1080, 30), new Mode(640, 480, 30), new Mode(640, 360, 30), new Mode(1280, 720, 60), new Mode(1920, 1080, 60) };
+        public static readonly Mode[] Modes = { new Mode(1280, 720, 30), new Mode(1920, 1080, 30), new Mode(640, 480, 30), new Mode(640, 360, 30), new Mode(1280, 720, 60), new Mode(1920, 1080, 60), new Mode(2560, 1440, 30), new Mode(2560, 1440, 60), new Mode(3840, 2160, 30), new Mode(3840, 2160, 60) };
         static readonly Guid video = new Guid("73646976-0000-0010-8000-00AA00389B71"), yuy2 = new Guid("32595559-0000-0010-8000-00AA00389B71"), info = new Guid("05589F80-C356-11CE-BF01-00AA0055595A");
 
         public static void Fill(IntPtr to, Mode s)
         {
             IntPtr d = Marshal.AllocCoTaskMem(88); int bytes = s.Width * s.Height * 2;
             for (int i = 0; i < 88; i += 4) Marshal.WriteInt32(d, i, 0);
-            Marshal.WriteInt32(d, 32, bytes * 8 * s.Fps); Marshal.WriteInt64(d, 40, 10000000 / s.Fps);
+            Marshal.WriteInt32(d, 32, Rate(s)); Marshal.WriteInt64(d, 40, 10000000 / s.Fps);
             Marshal.WriteInt32(d, 48, 40); Marshal.WriteInt32(d, 52, s.Width); Marshal.WriteInt32(d, 56, s.Height);
             Marshal.WriteInt16(d, 60, 1); Marshal.WriteInt16(d, 62, 16); Marshal.WriteInt32(d, 64, 0x32595559); Marshal.WriteInt32(d, 68, bytes);
             Marshal.StructureToPtr(new MT { Major = video, Sub = yuy2, Fixed = 1, Size = bytes, Format = info, Length = 88, Data = d }, to, false);
         }
 
+        public static int Rate(Mode s) { return (int)Math.Min(int.MaxValue, s.Width * (long)s.Height * 16 * s.Fps); }
         public static IntPtr Create(Mode s) { IntPtr p = Marshal.AllocCoTaskMem(Marshal.SizeOf(typeof(MT))); Fill(p, s); return p; }
         public static void Free(IntPtr p) { Marshal.FreeCoTaskMem(((MT)Marshal.PtrToStructure(p, typeof(MT))).Data); Marshal.FreeCoTaskMem(p); }
 
@@ -162,10 +163,12 @@ namespace Deskside
     public class CameraFilter : IBaseFilterV, IMediaFilterV, IPersistV
     {
         readonly CameraPin pin; IntPtr graph, clock; string name = CameraIdentity.Name; int state;
-        public CameraFilter() { pin = new CameraPin(this); }
+        internal readonly int Entry;
+        public CameraFilter() : this(0) { }
+        internal CameraFilter(int entry) { Entry = entry; pin = new CameraPin(this); }
         internal int State { get { return state; } }
 
-        public int GetClassID(out Guid id) { id = new Guid(CameraIdentity.Clsid); return 0; }
+        public int GetClassID(out Guid id) { id = new Guid(CameraIdentity.All[Entry]); return 0; }
         public int Stop() { state = 0; pin.StopSending(); return 0; }
         public int Pause() { if (state == 0) pin.StartSending(); state = 1; return 0; }
         public int Run(long start) { if (state == 0) pin.StartSending(); state = 2; return 0; }
@@ -184,6 +187,12 @@ namespace Deskside
         public int JoinFilterGraph(IntPtr g, string n) { graph = g; if (n != null) name = n; return 0; }
         public int QueryVendorInfo(out IntPtr info) { info = IntPtr.Zero; return unchecked((int)0x80004001); }
     }
+
+    // One for each webcam, when there are several.
+    [ComVisible(true), Guid(CameraIdentity.Clsid1), ClassInterface(ClassInterfaceType.None)] public class CameraFilter1 : CameraFilter { public CameraFilter1() : base(1) { } }
+    [ComVisible(true), Guid(CameraIdentity.Clsid2), ClassInterface(ClassInterfaceType.None)] public class CameraFilter2 : CameraFilter { public CameraFilter2() : base(2) { } }
+    [ComVisible(true), Guid(CameraIdentity.Clsid3), ClassInterface(ClassInterfaceType.None)] public class CameraFilter3 : CameraFilter { public CameraFilter3() : base(3) { } }
+    [ComVisible(true), Guid(CameraIdentity.Clsid4), ClassInterface(ClassInterfaceType.None)] public class CameraFilter4 : CameraFilter { public CameraFilter4() : base(4) { } }
 
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
     public class PinList : IEnumPinsV
@@ -318,7 +327,7 @@ namespace Deskside
             Marshal.Copy(new Guid("05589F80-C356-11CE-BF01-00AA0055595A").ToByteArray(), 0, caps, 16);
             foreach (int k in new[] { 20, 28, 36, 60, 68 }) { Marshal.WriteInt32(caps, k, s.Width); Marshal.WriteInt32(caps, k + 4, s.Height); }
             Marshal.WriteInt64(caps, 104, 10000000 / s.Fps); Marshal.WriteInt64(caps, 112, 10000000 / s.Fps);
-            int bits = s.Width * s.Height * 16 * s.Fps; Marshal.WriteInt32(caps, 120, bits); Marshal.WriteInt32(caps, 124, bits);
+            int bits = Format.Rate(s); Marshal.WriteInt32(caps, 120, bits); Marshal.WriteInt32(caps, 124, bits);
             return 0;
         }
 
@@ -364,7 +373,7 @@ namespace Deskside
             {
                 fine = timeBeginPeriod(1) == 0;
                 to = Wrap<IMemInputPin>(input); from = Wrap<IMemAllocator>(allocator);
-                var clock = new Stopwatch(); long frame = 0; int retry = 0; var painter = new Painter(size);
+                var clock = new Stopwatch(); long frame = 0; int retry = 0, quiet = 0; var painter = new Painter(size);
                 while (!stop)
                 {
                     if (filter.State != 2) { clock.Reset(); frame = 0; Thread.Sleep(5); continue; }
@@ -378,8 +387,11 @@ namespace Deskside
                     try
                     {
                         IntPtr buffer; sample.GetPointer(out buffer);
-                        int w = 0, h = 0; IntPtr latest = pipe == null ? IntPtr.Zero : pipe.Latest(out w, out h);
-                        painter.Paint(latest, w, h, buffer);
+                        if (pipe != null) pipe.Ask(filter.Entry);
+                        int w = 0, h = 0; IntPtr latest = pipe == null ? IntPtr.Zero : pipe.Latest(filter.Entry, out w, out h);
+                        painter.Paint(latest, w, h, buffer, pipe != null);
+                        // Nothing for a while: let go and look afresh.
+                        if (latest != IntPtr.Zero) quiet = 0; else if (pipe != null && ++quiet > fps * 3) { quiet = 0; pipe.Dispose(); pipe = null; retry = 0; }
                         long start = frame * 10000000 / fps, end = (frame + 1) * 10000000 / fps;
                         sample.SetTime(ref start, ref end); sample.SetSyncPoint(1); sample.SetActualDataLength(size.Width * size.Height * 2);
                         if (to.Receive(p) != 0) break;
@@ -401,16 +413,16 @@ namespace Deskside
     // Fits a frame inside the output size, with black bars if the shape differs, and converts it to YUY2.
     class Painter
     {
-        readonly Mode size; byte[] waiting, scaled;
+        readonly Mode size; byte[] scaled; readonly byte[][] waiting = new byte[2][];
         public Painter(Mode size) { this.size = size; }
 
-        public unsafe void Paint(IntPtr from, int w, int h, IntPtr to)
+        public unsafe void Paint(IntPtr from, int w, int h, IntPtr to, bool running)
         {
             int W = size.Width, H = size.Height;
             if (from == IntPtr.Zero)
             {
-                if (waiting == null) waiting = WaitingCard();
-                fixed (byte* p = waiting) Convert((IntPtr)p, to);
+                int card = running ? 1 : 0; if (waiting[card] == null) waiting[card] = WaitingCard(running ? "Starting your camera\nIf nothing happens, turn on the preview in Deskside" : "Open Deskside to show your camera");
+                fixed (byte* p = waiting[card]) Convert((IntPtr)p, to);
             }
             else if (w == W && h == H) Convert(from, to);
             else
@@ -440,7 +452,7 @@ namespace Deskside
             });
         }
 
-        byte[] WaitingCard()
+        byte[] WaitingCard(string text)
         {
             using (var image = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppRgb))
             {
@@ -450,7 +462,7 @@ namespace Deskside
                 {
                     g.Clear(Color.FromArgb(21, 27, 29));
                     g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-                    g.DrawString("Turn on the preview in Deskside to show your camera", font, Brushes.White, new RectangleF(0, 0, size.Width, size.Height), middle);
+                    g.DrawString(text, font, Brushes.White, new RectangleF(0, 0, size.Width, size.Height), middle);
                 }
                 var data = image.LockBits(new Rectangle(0, 0, size.Width, size.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 var bytes = new byte[size.Width * size.Height * 4];
