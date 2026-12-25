@@ -37,7 +37,7 @@ namespace Deskside
             else Halve(px, w, seen, W, H);
             last = taken = t; busy = true; work.Set();
         }
-        static unsafe void Halve(byte[] from, int w, byte[] to, int W, int H)
+        internal static unsafe void Halve(byte[] from, int w, byte[] to, int W, int H)
         {
             fixed (byte* a = from, b = to) { byte* p = a, q = b; System.Threading.Tasks.Parallel.For(0, H, y => { uint* o = (uint*)(q + (long)y * W * 4), i = (uint*)(p + (long)y * 2 * w * 4); for (int x = 0; x < W; x++) o[x] = i[x * 2]; }); }
         }

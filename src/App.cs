@@ -30,6 +30,10 @@ namespace Deskside
         public bool MuteShortcut, EffectShortcuts;
         public Dictionary<string, int> Hotkeys = new Dictionary<string, int>();   // the user's own, per special effect
         public List<string> Effects = new List<string>();   // lasting effects left on
+        public bool Gestures = true;   // hand gestures play special effects
+        public Dictionary<string, string> GestureEffects = new Dictionary<string, string>();   // the user's own, per gesture; empty for nothing
+        public string Plays(Gestures.Kind g) { string own; return !GestureEffects.TryGetValue(g.Key, out own) || own == null || own != "" && Array.IndexOf(EffectEngine.Bursts, own) < 0 ? g.Effect : own; }
+        public Dictionary<Gesture, string> Playing() { return Gestures ? Deskside.Gestures.All.Where(g => Plays(g) != "").ToDictionary(g => g.Is, g => Plays(g)) : null; }
         // camera id -> look name -> control -> [value, auto]
         public Dictionary<string, Dictionary<string, Dictionary<string, object>>> Looks = new Dictionary<string, Dictionary<string, Dictionary<string, object>>>();
 
@@ -881,12 +885,13 @@ namespace Deskside
             if (!modes.Any(m => m.Same(quality))) quality = usual;
             CameraPreview preview = null; WriteableBitmap bitmap = null; Window popout = null; Image popped = null;
             var status = Text("", "Quiet"); status.Margin = new Thickness(0, 0, 0, 10); view.Children.Add(status);
-            Action<bool> track = null; bool faceTold = false;
+            Action<bool> track = null; bool faceTold = false, handTold = false;
             int counted = 0, slowFor = 0; var meter = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; var since = new System.Diagnostics.Stopwatch();
             meter.Tick += delegate
             {
                 int now = preview.Count, fps = (int)Math.Round((now - counted) / since.Elapsed.TotalSeconds); counted = now; since.Restart();
                 slowFor = quality != null && fps < quality.Fps * 0.8 ? slowFor + 1 : 0;
+                if (!handTold && preview.Hands != null && preview.Hands.Problem != null) { handTold = true; Say(preview.Hands.Problem); }
                 if (!faceTold && preview.Finder != null && preview.Finder.Problem != null) { faceTold = true; Say(preview.Finder.Problem); track(false); }
                 status.Text = preview.Width + " \u00D7 " + preview.Height + ", " + fps + " frames a second"
                     + (preview.Following && !preview.FaceInView ? ". Looking for a face" : "")
@@ -977,7 +982,7 @@ namespace Deskside
                 try
                 {
                     var p = new CameraPreview(cam, quality) { Pipe = pipe, Filter = filter, Mirror = settings.Mirror, Tune = tune, Framing = framing, LockZoom = settings.LockZoom, Entry = EntryOf(cam.Id) };
-                    preview = p; p.Effects.On = settings.Effects.ToArray();
+                    preview = p; p.Effects.On = settings.Effects.ToArray(); p.Gestures = settings.Playing();
                     var b = bitmap = new WriteableBitmap(p.Width, p.Height, 96, 96, PixelFormats.Bgr32, null);
                     var shown = new byte[p.Width * p.Height * 4]; int busy = 0;
                     p.FrameReady = delegate(byte[] pixels)
@@ -1104,7 +1109,8 @@ namespace Deskside
             keys = new CheckBox { Content = "Hotkeys work from any app", IsChecked = settings.EffectShortcuts, Margin = new Thickness(0, 10, 0, 14) };
             keys.Click += delegate { settings.EffectShortcuts = keys.IsChecked == true; Try(settings.Save); EffectKeys(settings.EffectShortcuts && live != null); rename(); };
             fx.Children.Add(keys);
-            var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(stay);
+            GestureRows(fx, delegate { if (preview != null) preview.Gestures = settings.Playing(); });
+            var stay = Text("Keep on", null); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 12, 0, 6); fx.Children.Add(stay);
             fx.Children.Add(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"));
             var lasting = new List<CheckBox>();
             foreach (var set in EffectEngine.Groups)
@@ -1293,6 +1299,38 @@ namespace Deskside
                 for (int i = 0; i < names.Length; i++) { int value = i; var b = Button(names[i], i == v, delegate { set(now().With(key, value)); }); b.Margin = new Thickness(6, 0, 0, 4); b.Padding = new Thickness(11, 6, 11, 6); AutomationProperties.SetName(b, label + " " + names[i] + (i == v ? ", selected" : "")); options.Children.Add(b); }
             };
             read(); refreshers.Add(read); return row;
+        }
+
+        // The switch for hand gestures, and what each one plays. A row opens to every special effect.
+        void GestureRows(Panel fx, Action changed)
+        {
+            var title = Text("Hand gestures", null); title.FontWeight = FontWeights.SemiBold; title.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(title);
+            fx.Children.Add(Text("Hold a gesture up to the camera for a moment and its effect plays from your hand. Lower your hand to do it again.", "Quiet"));
+            var on = new CheckBox { Content = "Play effects when I make a gesture", IsChecked = settings.Gestures, Margin = new Thickness(0, 4, 0, 6) }; fx.Children.Add(on);
+            var kinds = Gestures.All; var list = new StackPanel { Margin = new Thickness(4, 2, 0, 14) }; var refresh = new List<Action>(); string open = null;
+            Menu(fx, list, "gestures", "What each gesture plays", kinds.Length, " gestures", null, null);
+            on.Click += delegate { settings.Gestures = on.IsChecked == true; Try(settings.Save); list.IsEnabled = settings.Gestures; changed(); }; list.IsEnabled = settings.Gestures;
+            foreach (var each in kinds)
+            {
+                var g = each; var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), MinHeight = 30 }; var choices = new WrapPanel { Margin = new Thickness(0, 4, 0, 10), Visibility = Visibility.Collapsed };
+                var b = Button("", false, delegate { open = open == g.Key ? null : g.Key; foreach (var a in refresh) a(); }); b.Margin = new Thickness(6, 0, 0, 0); b.MinWidth = 150; DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
+                var l = Text(g.Name, null); l.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(l); list.Children.Add(row); list.Children.Add(choices);
+                Action show = delegate
+                {
+                    string plays = settings.Plays(g); bool here = open == g.Key; b.Content = plays == "" ? "Nothing" : plays; AutomationProperties.SetName(b, g.Name + " plays " + (plays == "" ? "nothing" : plays) + (here ? ", open" : "")); b.ToolTip = here ? "Close" : "Choose what it plays";
+                    choices.Visibility = here ? Visibility.Visible : Visibility.Collapsed; choices.Children.Clear(); if (!here) return;
+                    foreach (string name in new[] { "" }.Concat(EffectEngine.BurstGroups.SelectMany(s => s.Value)))
+                    {
+                        string pick = name; string text = pick == "" ? "Nothing" : pick; var c = Button(text, pick == plays, delegate
+                        {
+                            if (pick == g.Effect) settings.GestureEffects.Remove(g.Key); else settings.GestureEffects[g.Key] = pick;
+                            Try(settings.Save); open = null; foreach (var a in refresh) a(); changed(); b.Focus();
+                        });
+                        AutomationProperties.SetName(c, g.Name + ": " + text + (pick == plays ? ", selected" : "")); choices.Children.Add(c);
+                    }
+                };
+                refresh.Add(show); show();
+            }
         }
 
         void LooksCard(Camera cam, Action refresh)
@@ -1940,6 +1978,7 @@ namespace Deskside
             FilterChecks(check, log);
             EffectChecks(check, log);
             FramingChecks(check, log);
+            GestureTests.Run(check, log);
             check("mice and keyboards", delegate
             {
                 foreach (var d in InputDevices.List()) log.AppendLine("INPUT   " + d.Name + " | " + d.Connection + " | " + (d.Answered ? "answered" : "no answer") + " | battery " + (d.BatteryText ?? "-"));

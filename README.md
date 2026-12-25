@@ -1,6 +1,6 @@
 # Deskside
 
-**A free webcam app for Windows with face filters, effects and a virtual camera.** Wear hats, sunglasses and funny faces, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
+**A free webcam app for Windows with face filters, hand gesture effects and a virtual camera.** Wear hats, sunglasses and funny faces, give a thumbs up to send likes flying, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
 
 Made by Claude, prompted by Hegro.
 
@@ -8,7 +8,7 @@ Made by Claude, prompted by Hegro.
 
 ![Deskside showing a webcam picture with a cowboy hat, sunglasses and raining money](docs/main.png)
 
-*The person in these pictures is a drawing, and the device names are examples.*
+*Click a heading with an arrow to see its pictures. The person in them is a drawing, and the device names are examples.*
 
 ## Works with
 
@@ -27,7 +27,12 @@ Made by Claude, prompted by Hegro.
 - Focus, exposure, brightness, contrast, white balance and more, with a reset button
 - Save your favorite settings as looks, take photos, and open the picture in its own window
 
+<details>
+<summary><b>See the camera controls</b></summary>
+
 ![Preview, face tracking, zoom lock and quality settings](docs/camera.png)
+
+</details>
 
 **Advanced settings** work with every webcam, because Deskside does them itself:
 
@@ -35,41 +40,72 @@ Made by Claude, prompted by Hegro.
 - **Lens and position:** straighten, fix the bent edges of wide-angle lenses, turn the picture, change its shape to 4:3, square, 4:5 or 9:16, and show guide lines that only you see
 - **Quick set-ups:** a dim room, a window behind you, a crisper picture or a wide-angle lens
 
+<details>
+<summary><b>See the advanced settings</b></summary>
+
 ![Advanced settings with quick set-ups, light and detail, lens and position](docs/advanced.png)
+
+</details>
 
 ### Effects
 
 Turn on as many of the 95 lasting effects as you like together. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
 
+<details>
+<summary><b>See the effect menus</b></summary>
+
 ![The effects, sorted into menus that fold open and closed](docs/effects.png)
 
-**Hats**
+</details>
+
+<details>
+<summary><b>Hats</b></summary>
 
 ![Cowboy hat, Top hat, Baseball cap, Beanie, Party hat, Chef hat, Wizard hat, Sombrero, Viking helmet, Graduation cap, Crown, Flower crown, Headphones and Space helmet](docs/effects-hats.png)
 
-**Glasses and masks**
+</details>
+
+<details>
+<summary><b>Glasses and masks</b></summary>
 
 ![Sunglasses, Heart glasses, Star glasses, Big glasses, 3D glasses, Ski goggles, Funny disguise, Party mask, Money eyes, Laser eyes, Moustache and Beard](docs/effects-glasses-and-masks.png)
 
-**Faces**
+</details>
+
+<details>
+<summary><b>Faces</b></summary>
 
 ![Clown, Cat, Dog, Bunny, Panda, Mouse, Tiger, Pig, Unicorn, Pirate, Skeleton, Devil, Angel, Lovestruck and Dizzy stars](docs/effects-faces.png)
 
-**Fun**
+</details>
+
+<details>
+<summary><b>Fun</b></summary>
 
 ![Raining money, Floating hearts, Music notes, Soap bubbles, Paper planes, Sky lanterns and Code rain](docs/effects-fun.png)
 
-**Christmas**
+</details>
+
+<details>
+<summary><b>Christmas</b></summary>
 
 ![Christmas lights, Garland, Hanging baubles, Santa's sleigh, Santa hat, Reindeer, Elf, Snowman, Christmas treats, Frosted window and Snow](docs/effects-christmas.png)
 
-**Nature**
+</details>
+
+<details>
+<summary><b>Nature</b></summary>
 
 ![Rain, Thunderstorm, Falling leaves, Cherry blossom, Falling flowers, Dandelion seeds, Butterflies, Fireflies, Jellyfish, Underwater, Aurora and Drifting fog](docs/effects-nature.png)
 
-**Light**
+</details>
+
+<details>
+<summary><b>Light</b></summary>
 
 ![Bokeh lights, Sparkles, Embers, Light leaks, Disco lights, Neon frame, Starfield, Laser show, Fire frame and Neon grid](docs/effects-light.png)
+
+</details>
 
 <details>
 <summary><b>Picture styles</b></summary>
@@ -78,56 +114,127 @@ Turn on as many of the 95 lasting effects as you like together. Hats, glasses, m
 
 </details>
 
-**Special effects** play once when you press them. There are 26. Some play around your head and move with it.
+**Special effects** play once when you press them. There are 35. Some play around your head or from your hand, and move with it.
 
-![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed, Flower burst, Big idea, Steaming ears, Mind blown and Kisses](docs/effects-bursts.png)
+<details>
+<summary><b>See all 35 special effects</b></summary>
+
+![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed, Flower burst, Big idea, Steaming ears, Mind blown, Kisses, Likes, Rain cloud, Peace and love, Rock flames, Perfect, High five, Magic sparks, Ringing phone and Big love](docs/effects-bursts.png)
+
+</details>
+
+### Hand gestures
+
+Hold a gesture up to the camera for a moment and its effect plays from your hand, then follows it as you move. Lower your hand to do it again.
+
+| Gesture | Plays |
+| --- | --- |
+| 👍 Thumbs up | Likes |
+| 👎 Thumbs down | Rain cloud |
+| ✌️ Peace sign | Peace and love |
+| 🤘 Rock on | Rock flames |
+| 👌 OK sign | Perfect |
+| 🖐️ High five (open hand, fingers spread) | High five |
+| ☝️ Point up | Magic sparks |
+| 🤙 Call me | Ringing phone |
+| 🤟 I love you sign | Big love |
+
+<details>
+<summary><b>See each gesture and its effect</b></summary>
+
+![Each gesture and the effect it plays](docs/effects-hand.png)
+
+</details>
+
+Under **Effects**, **Hand gestures**, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
+
+<details>
+<summary><b>See how to choose what a gesture plays</b></summary>
+
+![Choosing what a gesture plays](docs/gestures.png)
+
+</details>
+
+### Hotkeys
 
 **Hotkeys of your own:** right-click a special effect, press the keys you want and save. It then works from any app while your camera is on. The first nine start out as Ctrl+Alt+1 to 9 once you turn hotkeys on.
 
+<details>
+<summary><b>See how to record a hotkey</b></summary>
+
 ![Recording a hotkey, with Undo, Remove, Cancel and Save](docs/hotkey.png)
+
+</details>
 
 ### Filters
 
 76 filters in nine drop-down menus. You can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
 
+<details>
+<summary><b>See the filter menus</b></summary>
+
 ![The filter menus, one open and the others closed](docs/filters-menus.png)
 
-**Everyday**
+</details>
+
+<details>
+<summary><b>Everyday</b></summary>
 
 ![Natural boost, Bright and airy, Clear day, Golden hour, Fresh morning, Cosy, Rich, Calm, Lamplight, North window, Punchy and Old holiday](docs/filters-everyday.png)
 
-**Portrait**
+</details>
+
+<details>
+<summary><b>Portrait</b></summary>
 
 ![Soft skin, Studio light, Peach glow, Porcelain, Sun-kissed, Rosy, Headshot and Gentle matte](docs/filters-portrait.png)
 
-**Cinema**
+</details>
+
+<details>
+<summary><b>Cinema</b></summary>
 
 ![Teal and orange, Blockbuster, Moonlight, Desert epic, Space drama, Quiet drama, Fairy tale and Old mystery](docs/filters-cinema.png)
 
-<details>
-<summary><b>More filters:</b> Film, Black and white, Nature, Night and neon, Creative and Christmas</summary>
+</details>
 
-**Film**
+<details>
+<summary><b>Film</b></summary>
 
 ![Summer roll, Faded print, Slide film, Pushed film, Expired roll, Instant photo, Home movie and Cross process](docs/filters-film.png)
 
-**Black and white**
+</details>
+
+<details>
+<summary><b>Black and white</b></summary>
 
 ![Classic mono, Newsprint, Soft silver, Charcoal, Noir, Sepia, Blueprint and Warm mono](docs/filters-black-and-white.png)
 
-**Nature**
+</details>
+
+<details>
+<summary><b>Nature</b></summary>
 
 ![Spring bloom, Tropical, Autumn, Forest, Ocean, Alpine, Lavender and Desert dusk](docs/filters-nature.png)
 
-**Night and neon**
+</details>
+
+<details>
+<summary><b>Night and neon</b></summary>
 
 ![Night signal, Neon city, Synth sunset, Cyber blue, Red room, Purple haze, Ultraviolet and Midnight](docs/filters-night-and-neon.png)
 
-**Creative**
+</details>
+
+<details>
+<summary><b>Creative</b></summary>
 
 ![Daydream, Screenprint, Arcade, Pop art, Two-tone pink, Two-tone mint, Graphic ink and Hazy dream](docs/filters-creative.png)
 
-**Christmas**
+</details>
+
+<details>
+<summary><b>Christmas</b></summary>
 
 ![Christmas morning, Candlelight, Mulled wine, Evergreen, Gingerbread, Frosty, Silver bells and Christmas card](docs/filters-christmas.png)
 
@@ -148,11 +255,19 @@ Turn on as many of the 95 lasting effects as you like together. Hats, glasses, m
 - A What's new pop-up shows what changed after an update.
 - Your settings are remembered. You can change all of this in Settings.
 
+<details>
+<summary><b>See a waiting update</b></summary>
+
 ![A waiting update: the window's edge glows and a Restart and update button shows](docs/update.png)
+
+</details>
 
 ### Compact mode
 
 The whole camera page in a small window, with the picture always in view.
+
+<details>
+<summary><b>See compact mode</b></summary>
 
 | Adjustments | Effects | Hats and faces |
 | --- | --- | --- |
@@ -161,6 +276,8 @@ The whole camera page in a small window, with the picture always in view.
 | Filters | Video | What's new |
 | --- | --- | --- |
 | ![Compact mode with the filters](docs/compact-filters.png) | ![Compact mode with zoom and tracking](docs/compact-video.png) | ![The What's new pop-up](docs/whats-new.png) |
+
+</details>
 
 ## Set it up
 
@@ -205,9 +322,13 @@ If it isn't listed, close that app completely and open it again.
 
 **A hat sits badly or lags behind.** Face tracking works best in good light with your whole head in the picture. It takes a moment to find you again after your face was covered.
 
+**A gesture doesn't work.** Show your whole hand in good light, facing the camera, and hold it still for a moment. An open hand and pointing up take a little longer, so they don't go off while you talk.
+
+**An effect plays when I don't want it.** Set that gesture to **Nothing**, or turn off **Play effects when I make a gesture**.
+
 **The picture is slow.** Webcams often slow down in dim light. Try more light, a lower quality or fewer effects. 4K with many effects needs a fast PC.
 
-**Is my picture sent anywhere?** Not by Deskside. Faces are found on your PC. Deskside only goes online for updates and their release notes.
+**Is my picture sent anywhere?** Not by Deskside. Faces and hands are found on your PC, and nothing is saved. Deskside only goes online for updates and their release notes.
 
 **How do I remove it?** In Windows, open **Settings**, then **Apps**, find Deskside and choose **Uninstall**.
 
@@ -217,4 +338,4 @@ If it isn't listed, close that app completely and open it again.
 
 **Release:** push to `main`. GitHub builds the installer, checks that every page opens and publishes it with the next version number. Installed copies then update themselves. The commit message becomes the What's new text. To change the first two numbers of the version, edit `src/Look.cs`.
 
-**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). It runs on your PC with the machine learning that comes with Windows.
+**Credits:** faces are found with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) by Shiqi Yu and others, used under the MIT license ([text](src/face/LICENSE)). Hands are found with [MediaPipe palm detection](https://github.com/opencv/opencv_zoo/tree/main/models/palm_detection_mediapipe) and [hand pose](https://github.com/opencv/opencv_zoo/tree/main/models/handpose_estimation_mediapipe) by Google, in the versions from OpenCV Zoo, used under the Apache 2.0 license ([text](src/hand/LICENSE)). They run on your PC with the machine learning that comes with Windows.

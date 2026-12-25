@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 namespace Deskside
 {
     // Where the face is in the picture being shown: middle and width as shares of it, its lean, how far it is turned to the right and nodding down, and how solid to draw (0 to 1).
+    // One hand from picture to picture. Places are shares of the picture; Size is a palm's length as a share of its height.
+    class HandSpot { public int Id; public double X, Y, Size, Seen; }
     class FaceSpot { public double X, Y, Size, Tilt, Alpha, Turn, Nod; }
 
     partial class EffectEngine

@@ -187,7 +187,7 @@ namespace Deskside
                     Ball(g, 50, 50, 47, 0xE8AE2C); using (var p = new Pen(C(0xFFE796, 230), 4)) g.DrawEllipse(p, 14, 14, 72, 72);
                     using (var b = new SolidBrush(C(0xFFF0B0))) g.FillPolygon(b, Star(50, 51, 24, 10)); break;
                 case "star":
-                    using (var path = new GraphicsPath()) { path.AddPolygon(Star(50, 53, 47, 20)); using (var b = new LinearGradientBrush(new Rectangle(0, 0, 100, 100), C(0xFFF6C8), C(0xF7B538), 70f)) g.FillPath(b, path); }
+                    using (var path = new GraphicsPath()) { path.AddPolygon(Star(50, 53, 47, 20)); using (var b = new LinearGradientBrush(new Rectangle(0, 0, 100, 100), C(colour == 0xFFFFFF ? 0xFFF6C8 : Shade(colour, 0.5)), C(colour == 0xFFFFFF ? 0xF7B538 : colour), 70f)) g.FillPath(b, path); }
                     break;
                 case "heart":
                     using (var path = Curve(new float[] { 50, 92, 12, 62, 2, 42, 6, 26, 12, 4, 40, 2, 50, 26, 60, 2, 88, 4, 94, 26, 98, 42, 88, 62, 50, 92 }))

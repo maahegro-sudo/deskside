@@ -363,7 +363,9 @@ namespace Deskside
             following = on;
         }
 
-        readonly HeadGlide head = new HeadGlide();
+        readonly HeadGlide head = new HeadGlide(); readonly HandGlide glide = new HandGlide(); volatile HandFinder hands;
+        public volatile Dictionary<Gesture, string> Gestures;   // what each hand gesture plays; null while they're off
+        public HandFinder Hands { get { return hands; } }
 
         public void Run() { Marshal.ThrowExceptionForHR(((IMediaControl)graph).Run()); }
 
@@ -385,6 +387,13 @@ namespace Deskside
             else if (finder != null) { finder.Dispose(); finder = null; }
             Effects.Face = wear ? head.Next(finder.Latest, framing, now, Width / (double)Height) : null;
             Shown = framing;
+            var plays = Gestures;
+            if (plays != null)
+            {
+                if (hands == null) hands = new HandFinder(); hands.Offer(frame, Width, Height, now); var spots = Effects.Hands = glide.Next(hands.Latest, framing, now);
+                for (Made m = hands.Take(); m != null; m = hands.Take()) { string play; if (plays.TryGetValue(m.Is, out play)) Effects.Burst(play, spots.FirstOrDefault(s => s.Id == m.Hand)); }
+            }
+            else if (hands != null) { hands.Dispose(); hands = null; Effects.Hands = new HandSpot[0]; }
             if (!framing.IsWhole()) { framing.Apply(frame, spare, Width, Height); var swap = frame; frame = spare; spare = swap; }
             tuner.Light(frame, Width, Height, tune, now - lastPicture); lastPicture = now;
             engine.Apply(frame, Width, Height, Filter);
@@ -411,6 +420,7 @@ namespace Deskside
             FrameReady = null;
             if (graph != null) ((IMediaControl)graph).Stop();
             if (finder != null) { finder.Dispose(); finder = null; }
+            if (hands != null) { hands.Dispose(); hands = null; }
             if (grabber != null) ((ISampleGrabber)grabber).SetCallback(null, 1);
             foreach (var o in new[] { source, builder, grabber, sink, graph }) if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o);
             source = builder = grabber = sink = graph = null;

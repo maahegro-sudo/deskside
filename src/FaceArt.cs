@@ -48,7 +48,7 @@ namespace Deskside
                 case "phoneside": return 260;
                 case "lamp": return 150;
                 case "lips": return 62;
-                default: return 100;
+                default: return TallGesture(name);
             }
         }
 
@@ -289,6 +289,7 @@ namespace Deskside
                 case "carrot": Blend(g, 0xFFA645, 0xCF5A10, 80, 4, 20, 6, 4, 26, 4, 40, 8, 62, 14, 82, 22, 98, 31, 78, 33, 54, 36, 34, 37, 16, 38, 2, 34, 4, 20); using (var p = Round(C(0xA8440A, 170), 1.8f)) { g.DrawLine(p, 24, 9, 30, 14); g.DrawLine(p, 44, 31, 48, 25); g.DrawLine(p, 60, 17, 63, 22); } break;
                 case "dollar": Oval(g, C(0x0F4F2A), 50, 50, 49, 49); Oval(g, C(0xF5FFF3), 50, 50, 45, 45); Words(g, "$", 78, C(0x1F9A4C), 51, 54); break;
 case "patch": using (var p = Round(C(0x08090C), 2.4f)) { g.DrawLine(p, 1, 8, 20, 16); g.DrawLine(p, 99, 3, 40, 17); } Fill(g, C(0x08090C), 16, 15, 22, 11, 38, 11, 44, 15, 46, 26, 40, 36, 30, 36, 20, 36, 14, 26, 16, 15); using (var p = Round(C(0x3A3F4C), 1)) g.DrawBezier(p, 18, 17, 24, 14, 36, 14, 42, 17); break;
+                default: DrawGesture(g, name, colour); break;
             }
         }
     }

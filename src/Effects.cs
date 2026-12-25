@@ -21,13 +21,14 @@ namespace Deskside
         };
         public static readonly string[] Lasting = Groups.SelectMany(g => g.Value).ToArray();
         // The first nine have shortcuts.
-        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles", "Snowball", "Gifts", "Balloons", "Party poppers", "Spotlight", "Shooting stars", "Gold coins", "Rose petals", "Money shower", "Money cannon", "Winner", "Laughing faces", "Rocket launch", "Smashed glass", "Lightning strike", "Shockwave", "Warp speed", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses" };
+        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles", "Snowball", "Gifts", "Balloons", "Party poppers", "Spotlight", "Shooting stars", "Gold coins", "Rose petals", "Money shower", "Money cannon", "Winner", "Laughing faces", "Rocket launch", "Smashed glass", "Lightning strike", "Shockwave", "Warp speed", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Likes", "Rain cloud", "Peace and love", "Rock flames", "Perfect", "High five", "Magic sparks", "Ringing phone", "Big love" };
         // The same ones, sorted for the menus.
         public static readonly KeyValuePair<string, string[]>[] BurstGroups = {
             Group("Party", "Confetti", "Party poppers", "Balloons", "Fireworks", "Gifts", "Winner", "Laughing faces"),
             Group("Money", "Money shower", "Money cannon", "Gold coins"),
             Group("Hearts and flowers", "Hearts", "Rose petals", "Flower burst"),
             Group("Around your head", "Big idea", "Steaming ears", "Mind blown", "Kisses"),
+            Group("From your hand", "Likes", "Rain cloud", "Peace and love", "Rock flames", "Perfect", "High five", "Magic sparks", "Ringing phone", "Big love"),
             Group("Action", "Snowball", "Smashed glass", "Lightning strike", "Shockwave", "Rocket launch", "Warp speed"),
             Group("Light and bubbles", "Bubbles", "Shooting stars", "Spotlight"),
         };
@@ -55,7 +56,8 @@ namespace Deskside
             };
             once = new Dictionary<string, Action<int, double>> { { "Confetti", Confetti }, { "Hearts", Hearts }, { "Fireworks", Fireworks }, { "Bubbles", Bubbles }, { "Snowball", Snowball }, { "Gifts", Gifts }, { "Balloons", Balloons }, { "Party poppers", Poppers }, { "Spotlight", Spotlight }, { "Shooting stars", ShootingStars }, { "Gold coins", Coins }, { "Rose petals", RosePetals },
                 { "Money shower", MoneyShower }, { "Money cannon", MoneyCannon }, { "Winner", Winner }, { "Laughing faces", Laughing }, { "Rocket launch", Rocket }, { "Smashed glass", Smash }, { "Lightning strike", Strike }, { "Shockwave", Shockwave }, { "Warp speed", Warp }, { "Flower burst", FlowerBurst },
-                { "Big idea", Idea }, { "Steaming ears", Steam }, { "Mind blown", MindBlown }, { "Kisses", Kisses } };
+                { "Big idea", Idea }, { "Steaming ears", Steam }, { "Mind blown", MindBlown }, { "Kisses", Kisses },
+                { "Likes", Likes }, { "Rain cloud", RainCloud }, { "Peace and love", PeaceLove }, { "Rock flames", RockFlames }, { "Perfect", Perfect }, { "High five", HighFive }, { "Magic sparks", MagicSparks }, { "Ringing phone", RingingPhone }, { "Big love", BigLove } };
         }
 
         public bool Draws(string name) { return once.ContainsKey(name) || lasting.Any(s => s.Key == name); }
@@ -69,10 +71,12 @@ namespace Deskside
                 lock (playing) foreach (var p in playing) if (Array.IndexOf(onHead, p.Name) >= 0) return true; return false;
             }
         }
-        static readonly string[] onHead = { "Spotlight", "Shockwave", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses" };
+        static readonly string[] onHead = { "Spotlight", "Shockwave", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Rain cloud" };
         const double BurstLength = 4.5;
 
-        class Playing { public string Name; public double Start = -1; public int Seed; }
+        class Playing { public string Name; public double Start = -1; public int Seed, Hand; public double X, Y, Size; public System.Collections.Generic.List<double[]> Trail; }
+        Playing current;   // the one being drawn
+        public volatile HandSpot[] Hands = new HandSpot[0];   // in the picture as it's shown
 
         volatile string[] on = new string[0];
         readonly List<Playing> playing = new List<Playing>();
@@ -81,10 +85,11 @@ namespace Deskside
 
         public string[] On { get { return on; } set { on = value; } }
 
-        public void Burst(string name)
+        // One started by a gesture comes from that hand, and stays with it.
+        public void Burst(string name, HandSpot hand = null)
         {
             // A cap keeps a held-down shortcut from slowing the picture.
-            lock (playing) if (playing.Count < 6) playing.Add(new Playing { Name = name, Seed = ++seeds * 7919 });
+            lock (playing) if (playing.Count < 6) { var p = new Playing { Name = name, Seed = ++seeds * 7919 }; if (hand != null) { p.Hand = hand.Id; p.X = hand.X; p.Y = hand.Y; p.Size = hand.Size; } playing.Add(p); }
         }
 
         // t is seconds since the camera started.
@@ -105,7 +110,8 @@ namespace Deskside
             foreach (var p in bursts)
             {
                 double age = t - p.Start;
-                once[p.Name](p.Seed, age);
+                if (p.Hand != 0) foreach (var one in Hands) if (one.Id == p.Hand) { p.X = one.X; p.Y = one.Y; p.Size = one.Size; }
+                current = p; once[p.Name](p.Seed, age); current = null;
             }
         }
 
