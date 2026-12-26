@@ -44,7 +44,7 @@ namespace Deskside
         {
             string own = Backdrops.Own(key); if (own != null) return Still(Backdrops.Fill(Backdrops.Look(own, 480), W, H));
             var pic = new Pic(W, H); var place = Backdrops.Built(key);
-            if (place != null) Places.Draw(place.Make(), pic.Px, W, H, 27, true);
+            if (place != null && place.Stage != null) place.Stage(W, H)(pic.Px, 27); else if (place != null) Places.Draw(place.Make(), pic.Px, W, H, 27, true);
             else if (key.EndsWith("blur")) { var from = Places.Still[2].Make(); Places.Draw(from, pic.Px, W, H, 0, true); Smear(pic, key == "Soft blur" ? 3 : 9); }
             else { int c = key == "Green screen" ? 0x00B140 : key == "White" ? 0xFFFFFF : key == "Slate" ? 0x2B3038 : 0; for (int i = 0; i < pic.Px.Length; i += 4) { pic.Px[i] = (byte)c; pic.Px[i + 1] = (byte)(c >> 8); pic.Px[i + 2] = (byte)(c >> 16); } }
             return Still(pic);

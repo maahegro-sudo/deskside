@@ -98,6 +98,10 @@ namespace Deskside
             {
                 string file = Backdrops.Own(key); var place = Backdrops.Built(key);
                 if (key == "Green screen") still = Plain(0x00B140); else if (key == "Black") still = Plain(0); else if (key == "White") still = Plain(0xFFFFFF); else if (key == "Slate") still = Plain(0x2B3038);
+                else if (place != null && !place.Moves && place.Stage != null)
+                {
+                    foreach (int wide in new[] { 320, Math.Min(1920, w) }) { var p = new Pic(wide, Math.Max(2, (int)Math.Round(wide * (double)h / w))); place.Stage(p.W, p.H)(p.Px, 0); if (closed) return; still = p; }
+                }
                 else if (place != null && !place.Moves)
                 {
                     // A small one at once, then the sharp one.
@@ -106,8 +110,9 @@ namespace Deskside
                 }
                 else if (place != null)
                 {
-                    var from = place.Make(); blends = place.Blends; double pace = 1.0 / place.Pace; int pw = Math.Min(place.Across, w), ph = Math.Max(2, (int)Math.Round(pw * (double)h / w)); double at = 20;
-                    Run(delegate(Pic old, out double shows) { var p = old ?? new Pic(pw, ph); Places.Draw(from, p.Px, pw, ph, (float)at); at += pace; if (at > 3600) at = 20; shows = pace; return p; });
+                    blends = place.Blends; double pace = 1.0 / place.Pace; int pw = Math.Min(place.Across, w), ph = Math.Max(2, (int)Math.Round(pw * (double)h / w)); double at = 20; Action<byte[], float> draw;
+                    if (place.Stage != null) draw = place.Stage(pw, ph); else { var from = place.Make(); draw = delegate(byte[] px, float t) { Places.Draw(from, px, pw, ph, t); }; }
+                    Run(delegate(Pic old, out double shows) { var p = old ?? new Pic(pw, ph); draw(p.Px, (float)at); at += pace; if (at > 3600) at = 20; shows = pace; return p; });
                 }
                 else if (file == null) throw new IOException("The file is gone.");
                 else if (Backdrops.IsVideo(file)) Video(file);

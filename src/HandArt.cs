@@ -7,7 +7,7 @@ namespace Deskside
 {
     partial class Art
     {
-        static double TallGesture(string name) { switch (name) { case "cloud": return 66; case "highfive": case "rockhand": return 120; default: return 100; } }
+        static double TallGesture(string name) { switch (name) { case "cloud": return 66; case "highfive": case "rockhand": return 120; default: return TallSeason(name); } }
 
         static void Coin(Graphics g, int colour)
         {
@@ -56,6 +56,7 @@ namespace Deskside
                         float up = k * -2.5f; int from = Shade(colour, k == 0 ? -0.35 : 0.12); foreach (var o in new[] { new[] { 24, 45, 21, 17 }, new[] { 42, 28, 23, 23 }, new[] { 63, 32, 21, 21 }, new[] { 79, 46, 18, 16 }, new[] { 50, 48, 36, 15 } }) Oval(g, C(from), o[0], o[1] + up, o[2], o[3]);
                     }
                     Soft(g, C(Shade(colour, 0.6), 170), 38, 20, 20, 14); Soft(g, C(Shade(colour, 0.5), 120), 62, 24, 16, 12); break;
+                default: DrawSeason(g, name, colour); break;
             }
         }
     }

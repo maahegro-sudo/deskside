@@ -9,7 +9,6 @@ namespace Deskside
     {
         // As shown in the app, in groups.
         public static readonly KeyValuePair<string, string[]>[] Groups = {
-            Group("Christmas", "Christmas lights", "Garland", "Hanging baubles", "Santa's sleigh", "Santa hat", "Reindeer", "Elf", "Snowman", "Christmas treats", "Frosted window", "Snow"),
             Group("Hats", "Cowboy hat", "Top hat", "Baseball cap", "Beanie", "Party hat", "Chef hat", "Wizard hat", "Sombrero", "Viking helmet", "Graduation cap", "Crown", "Flower crown", "Headphones", "Space helmet"),
             Group("Glasses and masks", "Sunglasses", "Heart glasses", "Star glasses", "Big glasses", "3D glasses", "Ski goggles", "Funny disguise", "Party mask", "Money eyes", "Laser eyes", "Moustache", "Beard"),
             Group("Faces", "Clown", "Cat", "Dog", "Bunny", "Panda", "Mouse", "Tiger", "Pig", "Unicorn", "Pirate", "Skeleton", "Devil", "Angel", "Lovestruck", "Dizzy stars"),
@@ -17,10 +16,30 @@ namespace Deskside
             Group("Light", "Bokeh lights", "Sparkles", "Embers", "Light leaks", "Disco lights", "Neon frame", "Starfield", "Laser show", "Fire frame", "Neon grid"),
             Group("Fun", "Raining money", "Floating hearts", "Music notes", "Soap bubbles", "Paper planes", "Sky lanterns", "Code rain"),
             Group("Picture styles", "Ghost trails", "Neon edges", "Ripple", "Kaleidoscope", "Mirror halves", "Fisheye", "Glitch", "Old TV", "VHS tape", "Hologram", "Pencil sketch", "Comic dots", "Thermal", "Night vision"),
+            Group("Halloween", "Witch hat", "Pumpkin head", "Vampire", "Zombie", "Floating ghosts", "Flying bats", "Cobwebs", "Haunted fog", "Falling sweets"),
+            Group("Autumn", "Pilgrim hat", "Roast turkey hat", "Maple leaves", "Harvest garland"),
+            Group("Christmas", "Christmas lights", "Garland", "Hanging baubles", "Santa's sleigh", "Santa hat", "Reindeer", "Elf", "Snowman", "Christmas treats", "Frosted window", "Snow", "Christmas tree hat", "Candy cane frame"),
+            Group("New Year", "New Year glasses", "Gold party hat", "Fireworks sky", "Gold streamers", "Red lanterns", "Golden dragon"),
+            Group("Valentine's", "Heart headband", "Kiss marks", "Rose frame", "Heart lights"),
+            Group("St Patrick's", "Leprechaun", "Shamrock glasses", "Falling shamrocks", "Rainbow and gold"),
+            Group("Easter", "Easter bonnet", "Chick hat", "Egg garland", "Spring meadow"),
+            Group("Summer", "Sun hat", "Snorkel", "Tropical leaves", "Sunshine"),
+            Group("4th of July", "Stars and stripes hat", "Stars and stripes glasses", "Flag bunting", "Red, white and blue fireworks", "Sparklers"),
+            Group("Festivals", "Birthday cake hat", "Balloon frame", "Sugar skull", "Paper banners", "Carnival mask", "Diwali lamps", "Hanukkah candles", "Rainbow glow"),
         };
         public static readonly string[] Lasting = Groups.SelectMany(g => g.Value).ToArray();
         // The first nine have shortcuts.
-        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles", "Snowball", "Gifts", "Balloons", "Party poppers", "Spotlight", "Shooting stars", "Gold coins", "Rose petals", "Money shower", "Money cannon", "Winner", "Laughing faces", "Rocket launch", "Smashed glass", "Lightning strike", "Shockwave", "Warp speed", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Likes", "Rain cloud", "Peace and love", "Rock flames", "Perfect", "High five", "Magic sparks", "Ringing phone", "Big love" };
+        public static readonly string[] Bursts = { "Confetti", "Hearts", "Fireworks", "Bubbles", "Snowball", "Gifts", "Balloons", "Party poppers", "Spotlight", "Shooting stars", "Gold coins", "Rose petals", "Money shower", "Money cannon", "Winner", "Laughing faces", "Rocket launch", "Smashed glass", "Lightning strike", "Shockwave", "Warp speed", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Likes", "Rain cloud", "Peace and love", "Rock flames", "Perfect", "High five", "Magic sparks", "Ringing phone", "Big love",
+            "Bat swarm", "Boo!", "Trick or treat", "Witch flight", "Spider drop",
+            "Leaf whirl", "Turkey run", "Harvest shower",
+            "Jingle bells", "Snow swirl", "Candy canes",
+            "Midnight countdown", "Champagne pop", "Firecrackers", "Lucky envelopes",
+            "Cupid's arrow", "Love letters", "Heart fireworks",
+            "Lucky clovers", "Pot of gold", "Over the rainbow",
+            "Egg surprise", "Egg toss", "Bunny hop",
+            "Big splash", "Ice cream party", "Beach balls",
+            "Freedom fireworks", "Star salute", "Bottle rockets",
+            "Happy birthday", "Colour powder", "Bead toss", "Marigold shower", "Spinning dreidels", "Rainbow blast" };
         // The same ones, sorted for the menus.
         public static readonly KeyValuePair<string, string[]>[] BurstGroups = {
             Group("Party", "Confetti", "Party poppers", "Balloons", "Fireworks", "Gifts", "Winner", "Laughing faces"),
@@ -30,8 +49,19 @@ namespace Deskside
             Group("From your hand", "Likes", "Rain cloud", "Peace and love", "Rock flames", "Perfect", "High five", "Magic sparks", "Ringing phone", "Big love"),
             Group("Action", "Snowball", "Smashed glass", "Lightning strike", "Shockwave", "Rocket launch", "Warp speed"),
             Group("Light and bubbles", "Bubbles", "Shooting stars", "Spotlight"),
+            Group("Halloween", "Bat swarm", "Boo!", "Trick or treat", "Witch flight", "Spider drop"),
+            Group("Autumn", "Leaf whirl", "Turkey run", "Harvest shower"),
+            Group("Christmas", "Jingle bells", "Snow swirl", "Candy canes"),
+            Group("New Year", "Midnight countdown", "Champagne pop", "Firecrackers", "Lucky envelopes"),
+            Group("Valentine's", "Cupid's arrow", "Love letters", "Heart fireworks"),
+            Group("St Patrick's", "Lucky clovers", "Pot of gold", "Over the rainbow"),
+            Group("Easter", "Egg surprise", "Egg toss", "Bunny hop"),
+            Group("Summer", "Big splash", "Ice cream party", "Beach balls"),
+            Group("4th of July", "Freedom fireworks", "Star salute", "Bottle rockets"),
+            Group("Festivals", "Happy birthday", "Colour powder", "Bead toss", "Marigold shower", "Spinning dreidels", "Rainbow blast"),
         };
-        static readonly string[] worn = Groups.Where(g => g.Key == "Hats" || g.Key == "Glasses and masks" || g.Key == "Faces").SelectMany(g => g.Value).Concat(new[] { "Santa hat", "Reindeer", "Elf", "Snowman" }).ToArray();
+        static readonly string[] worn = Groups.Where(g => g.Key == "Hats" || g.Key == "Glasses and masks" || g.Key == "Faces").SelectMany(g => g.Value).Concat(new[] { "Santa hat", "Reindeer", "Elf", "Snowman",
+            "Witch hat", "Pumpkin head", "Vampire", "Zombie", "Pilgrim hat", "Roast turkey hat", "Christmas tree hat", "New Year glasses", "Gold party hat", "Heart headband", "Kiss marks", "Leprechaun", "Shamrock glasses", "Easter bonnet", "Chick hat", "Sun hat", "Snorkel", "Stars and stripes hat", "Stars and stripes glasses", "Birthday cake hat", "Sugar skull", "Carnival mask" }).ToArray();
         static KeyValuePair<string, string[]> Group(string name, params string[] each) { return new KeyValuePair<string, string[]>(name, each); }
         static KeyValuePair<string, Action<double>> Step(string name, Action<double> draw) { return new KeyValuePair<string, Action<double>>(name, draw); }
 
@@ -43,20 +73,34 @@ namespace Deskside
             lasting = new[] {
                 Step("Mirror halves", MirrorHalves), Step("Fisheye", Fisheye), Step("Kaleidoscope", Kaleidoscope), Step("Ripple", Ripple), Step("Pencil sketch", Sketch), Step("Comic dots", ComicDots), Step("Neon edges", Neon), Step("Thermal", Thermal), Step("Night vision", NightVision), Step("Hologram", Hologram), Step("Ghost trails", Trails), Step("Code rain", CodeRain),
                 Step("Underwater", Underwater), Step("Aurora", Aurora), Step("Starfield", Starfield), Step("Neon grid", Synthwave), Step("Disco lights", Disco), Step("Laser show", Lasers), Step("Sky lanterns", Lanterns), Step("Jellyfish", Jellyfish), Step("Bokeh lights", Bokeh), Step("Light leaks", Leaks), Step("Drifting fog", Fog), Step("Embers", Embers), Step("Fireflies", Fireflies),
+                Step("Haunted fog", HauntedFog), Step("Rainbow glow", RainbowGlow), Step("Sunshine", Sunshine), Step("Rainbow and gold", RainbowGold), Step("Fireworks sky", FireworksSky), Step("Red, white and blue fireworks", FlagFireworks),
                 // Worn from the skin outwards: painted faces, then beards, glasses, hats and what floats around the head.
-                Step("Skeleton", Skeleton), Step("Clown", Clown), Step("Tiger", Tiger), Step("Panda", Panda), Step("Cat", Cat), Step("Mouse", Mouse), Step("Pig", Pig), Step("Dog", Dog), Step("Bunny", Bunny), Step("Beard", OnFace("beard:5A3A22", 1.12, 0.42, Skin)), Step("Moustache", OnFace("moustache:4A2E1C", 0.66, 0.25, Lip)),
+                Step("Skeleton", Skeleton), Step("Zombie", OnFace("zombie", 1.447, -0.056, Skin)), Step("Sugar skull", OnFace("sugarskull", 1.447, -0.056, Skin)), Step("Vampire", VampireFace), Step("Kiss marks", KissMarks), Step("Clown", Clown), Step("Tiger", Tiger), Step("Panda", Panda), Step("Cat", Cat), Step("Mouse", Mouse), Step("Pig", Pig), Step("Dog", Dog), Step("Bunny", Bunny), Step("Beard", OnFace("beard:5A3A22", 1.12, 0.42, Skin)), Step("Moustache", OnFace("moustache:4A2E1C", 0.66, 0.25, Lip)),
                 Step("Money eyes", MoneyEyes), Step("Laser eyes", LaserEyes), Step("Sunglasses", Specs("glasses", 1.04, -0.15, 0x0B0C10)), Step("Heart glasses", Specs("hearts:F0386B", 1.08, -0.15, 0xC01F50)), Step("Star glasses", Specs("stars:F7B51E", 1.12, -0.15, 0xC98A10)), Step("Big glasses", Specs("nerd", 1.02, -0.15, 0x14151A)), Step("3D glasses", Specs("threed", 1.06, -0.15, 0xE8E8E8)), Step("Ski goggles", Specs("goggles", 1.14, -0.16, 0x2A3140, 0.075)), Step("Funny disguise", Specs("disguise", 1.04, 0.01, 0x14151A, 0.022, -0.17)), Step("Party mask", OnFace("mask:8E2BC4", 1.12, -0.16, Skin)),
+                Step("Shamrock glasses", Specs("cloverspecs", 1.12, -0.13, 0x23984F)), Step("Stars and stripes glasses", Specs("flagspecs", 1.1, -0.14, 0xE8ECF4)), Step("New Year glasses", Specs("year:" + PartyYear, 1.16, -0.29, 0xD98C12, 0.022, -0.16)), Step("Carnival mask", CarnivalMask), Step("Snorkel", SnorkelMask), Step("Leprechaun", Leprechaun),
                 Step("Headphones", Headphones), Step("Unicorn", Unicorn), Step("Devil", Devil), Step("Pirate", Pirate), Step("Elf", Elf), Step("Snowman", Snowman), Step("Reindeer", Reindeer), Step("Santa hat", SantaHat), Step("Crown", Crown), Step("Flower crown", FlowerCrown),
                 Step("Cowboy hat", Hat("cowboy", 2, -0.38)), Step("Top hat", Hat("tophat", 1.45, -0.4)), Step("Baseball cap", Cap), Step("Beanie", Hat("beanie:D8344A", 1.22, -0.34)), Step("Party hat", Hat("cone", 0.66, -0.56)), Step("Chef hat", Hat("chef", 1.25, -0.4)), Step("Wizard hat", Hat("wizard", 1.55, -0.36)), Step("Sombrero", Hat("sombrero", 2.5, -0.36)), Step("Viking helmet", Hat("viking", 1.6, -0.38, 0.72)), Step("Graduation cap", Hat("grad", 1.6, -0.38, 0.9)),
+                Step("Witch hat", Hat("witchhat", 1.85, -0.34, 0.92)), Step("Pilgrim hat", Hat("pilgrim", 1.7, -0.37, 0.95)), Step("Roast turkey hat", Hat("turkeyhat", 1.45, -0.44, 0.9)), Step("Christmas tree hat", TreeHat), Step("Gold party hat", GlitterHat), Step("Heart headband", HeartHeadband), Step("Easter bonnet", Hat("bonnet", 1.95, -0.34, 0.95)), Step("Chick hat", ChickHat), Step("Sun hat", Hat("sunhat", 2.45, -0.34, 0.95)), Step("Stars and stripes hat", Hat("samhat", 1.6, -0.38, 0.95)), Step("Birthday cake hat", CakeHat), Step("Pumpkin head", PumpkinHead),
                 Step("Space helmet", Helmet), Step("Angel", Angel), Step("Lovestruck", HeartHalo), Step("Dizzy stars", DizzyStars),
                 Step("Santa's sleigh", Sleigh), Step("Frosted window", Frost), Step("Hanging baubles", Baubles), Step("Garland", Garland), Step("Christmas lights", ChristmasLights),
-                Step("Fire frame", FireFrame), Step("Dandelion seeds", Seeds), Step("Paper planes", PaperPlanes), Step("Soap bubbles", BubblesUp), Step("Butterflies", Butterflies), Step("Floating hearts", FloatingHearts), Step("Music notes", Notes), Step("Cherry blossom", Blossom), Step("Falling flowers", Flowers), Step("Christmas treats", Treats), Step("Falling leaves", Leaves), Step("Raining money", RainingMoney), Step("Thunderstorm", Storm), Step("Rain", Rain), Step("Snow", Snow), Step("Sparkles", Sparkles), Step("Neon frame", NeonFrame),
+                Step("Golden dragon", GoldenDragon), Step("Floating ghosts", Ghosts), Step("Flying bats", Bats), Step("Cobwebs", Cobwebs), Step("Harvest garland", HarvestGarland), Step("Candy cane frame", CaneFrame), Step("Gold streamers", Streamers), Step("Red lanterns", RedLanterns), Step("Rose frame", RoseFrame), Step("Heart lights", HeartLights), Step("Egg garland", EggGarland), Step("Spring meadow", Meadow), Step("Tropical leaves", Tropics), Step("Flag bunting", Bunting), Step("Sparklers", Sparklers), Step("Balloon frame", BalloonFrame), Step("Paper banners", PaperBanners), Step("Diwali lamps", DiwaliLamps), Step("Hanukkah candles", HanukkahCandles),
+                Step("Fire frame", FireFrame), Step("Dandelion seeds", Seeds), Step("Paper planes", PaperPlanes), Step("Soap bubbles", BubblesUp), Step("Butterflies", Butterflies), Step("Floating hearts", FloatingHearts), Step("Music notes", Notes), Step("Cherry blossom", Blossom), Step("Falling flowers", Flowers), Step("Christmas treats", Treats), Step("Falling leaves", Leaves), Step("Maple leaves", MapleLeaves), Step("Falling sweets", Sweets), Step("Falling shamrocks", Shamrocks), Step("Raining money", RainingMoney), Step("Thunderstorm", Storm), Step("Rain", Rain), Step("Snow", Snow), Step("Sparkles", Sparkles), Step("Neon frame", NeonFrame),
                 Step("Glitch", Glitch), Step("VHS tape", Vhs), Step("Old TV", OldTv),
             };
             once = new Dictionary<string, Action<int, double>> { { "Confetti", Confetti }, { "Hearts", Hearts }, { "Fireworks", Fireworks }, { "Bubbles", Bubbles }, { "Snowball", Snowball }, { "Gifts", Gifts }, { "Balloons", Balloons }, { "Party poppers", Poppers }, { "Spotlight", Spotlight }, { "Shooting stars", ShootingStars }, { "Gold coins", Coins }, { "Rose petals", RosePetals },
                 { "Money shower", MoneyShower }, { "Money cannon", MoneyCannon }, { "Winner", Winner }, { "Laughing faces", Laughing }, { "Rocket launch", Rocket }, { "Smashed glass", Smash }, { "Lightning strike", Strike }, { "Shockwave", Shockwave }, { "Warp speed", Warp }, { "Flower burst", FlowerBurst },
                 { "Big idea", Idea }, { "Steaming ears", Steam }, { "Mind blown", MindBlown }, { "Kisses", Kisses },
-                { "Likes", Likes }, { "Rain cloud", RainCloud }, { "Peace and love", PeaceLove }, { "Rock flames", RockFlames }, { "Perfect", Perfect }, { "High five", HighFive }, { "Magic sparks", MagicSparks }, { "Ringing phone", RingingPhone }, { "Big love", BigLove } };
+                { "Likes", Likes }, { "Rain cloud", RainCloud }, { "Peace and love", PeaceLove }, { "Rock flames", RockFlames }, { "Perfect", Perfect }, { "High five", HighFive }, { "Magic sparks", MagicSparks }, { "Ringing phone", RingingPhone }, { "Big love", BigLove },
+                { "Bat swarm", BatSwarm }, { "Boo!", Boo }, { "Trick or treat", TrickOrTreat }, { "Witch flight", WitchFlight }, { "Spider drop", SpiderDrop },
+                { "Leaf whirl", LeafWhirl }, { "Turkey run", TurkeyRun }, { "Harvest shower", HarvestShower },
+                { "Jingle bells", JingleBells }, { "Snow swirl", SnowSwirl }, { "Candy canes", CandyCanes },
+                { "Midnight countdown", Countdown }, { "Champagne pop", ChampagnePop }, { "Firecrackers", Firecrackers }, { "Lucky envelopes", LuckyEnvelopes },
+                { "Cupid's arrow", CupidsArrow }, { "Love letters", LoveLetters }, { "Heart fireworks", HeartFireworks },
+                { "Lucky clovers", LuckyClovers }, { "Pot of gold", PotOfGold }, { "Over the rainbow", OverRainbow },
+                { "Egg surprise", EggSurprise }, { "Egg toss", EggToss }, { "Bunny hop", BunnyHop },
+                { "Big splash", Splash }, { "Ice cream party", IceCreams }, { "Beach balls", BeachBalls },
+                { "Freedom fireworks", FreedomFireworks }, { "Star salute", StarSalute }, { "Bottle rockets", BottleRockets },
+                { "Happy birthday", HappyBirthday }, { "Colour powder", ColourPowder }, { "Bead toss", BeadToss }, { "Marigold shower", MarigoldShower }, { "Spinning dreidels", Dreidels }, { "Rainbow blast", RainbowBlast } };
         }
 
         public bool Draws(string name) { return once.ContainsKey(name) || lasting.Any(s => s.Key == name); }
@@ -70,7 +114,7 @@ namespace Deskside
                 lock (playing) foreach (var p in playing) if (Array.IndexOf(onHead, p.Name) >= 0) return true; return false;
             }
         }
-        static readonly string[] onHead = { "Spotlight", "Shockwave", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Rain cloud" };
+        static readonly string[] onHead = { "Spotlight", "Shockwave", "Flower burst", "Big idea", "Steaming ears", "Mind blown", "Kisses", "Rain cloud", "Cupid's arrow" };
         const double BurstLength = 4.5;
 
         class Playing { public string Name; public double Start = -1; public int Seed, Hand; public double X, Y, Size; public System.Collections.Generic.List<double[]> Trail; }

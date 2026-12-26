@@ -1,6 +1,6 @@
 # Deskside
 
-**A free webcam app for Windows with background removal, face filters, hand gesture effects and a virtual camera.** Put a library, northern lights or your own video behind you, wear hats, sunglasses and funny faces, give a thumbs up to send likes flying, make it rain money, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
+**A free webcam app for Windows with background removal, face filters, hand gesture effects and a virtual camera.** Put a library, northern lights or your own video behind you, wear hats, sunglasses and funny faces, give a thumbs up to send likes flying, dress up for Halloween, Christmas and every other holiday, zoom, follow your face, and use the result in Discord, OBS and other apps. Control your microphones and speakers from the same window.
 
 Made by Claude, prompted by Hegro.
 
@@ -53,7 +53,8 @@ Hide your room and put something else behind you, without a green screen. Open t
 
 - **Simple:** soft or strong blur, a green screen, black, white or slate
 - **Still:** window light, brick loft, library, wood and light, hex lights, city at night, mountain lake, misty forest, desert dunes, quiet beach, ringed planet, blue hour and peach
-- **Animated:** northern lights, rainy window, fireplace, snowy forest, Christmas tree, above the clouds, sunset sea, under the sea, nebula, light speed, neon drive, blue silk, rose silk and lava lamp
+- **Animated:** northern lights, rainy window, fireplace, snowy forest, above the clouds, sunset sea, under the sea, nebula, light speed, neon drive, blue silk, rose silk and lava lamp
+- **Seasons and holidays:** 32 more for [every occasion](#seasons-and-holidays), most of them moving
 - **My own:** add your pictures, GIFs and videos. Videos play without sound and repeat.
 
 ![A person in front of the Library background, with the still backgrounds to pick from](docs/background.png)
@@ -69,7 +70,7 @@ Hide your room and put something else behind you, without a green screen. Open t
 
 ### Effects
 
-Turn on as many of the 95 lasting effects as you like together, in the **Keep on** tab. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
+Turn on as many of the 145 lasting effects as you like together, in the **Keep on** tab. Hats, glasses, masks and faces follow your head as you move, turn with it when you look to the side, and change size as you come closer or move back.
 
 <details>
 <summary><b>See the effects in the app</b></summary>
@@ -107,13 +108,6 @@ Turn on as many of the 95 lasting effects as you like together, in the **Keep on
 </details>
 
 <details>
-<summary><b>Christmas</b></summary>
-
-![Christmas lights, Garland, Hanging baubles, Santa's sleigh, Santa hat, Reindeer, Elf, Snowman, Christmas treats, Frosted window and Snow](docs/effects-christmas.png)
-
-</details>
-
-<details>
 <summary><b>Nature</b></summary>
 
 ![Rain, Thunderstorm, Falling leaves, Cherry blossom, Falling flowers, Dandelion seeds, Butterflies, Fireflies, Jellyfish, Underwater, Aurora and Drifting fog](docs/effects-nature.png)
@@ -134,10 +128,10 @@ Turn on as many of the 95 lasting effects as you like together, in the **Keep on
 
 </details>
 
-**Special effects** play once when you press them, in the **Effects** tab. There are 35. Some play around your head or from your hand, and move with it.
+**Special effects** play once when you press them, in the **Effects** tab. There are 71, and half of them are for [seasons and holidays](#seasons-and-holidays). Some play around your head or from your hand, and move with it.
 
 <details>
-<summary><b>See all 35 special effects</b></summary>
+<summary><b>See the 35 for all year</b></summary>
 
 ![Confetti, Hearts, Fireworks, Bubbles, Snowball, Gifts, Balloons, Party poppers, Spotlight, Shooting stars, Gold coins, Rose petals, Money shower, Money cannon, Winner, Laughing faces, Rocket launch, Smashed glass, Lightning strike, Shockwave, Warp speed, Flower burst, Big idea, Steaming ears, Mind blown, Kisses, Likes, Rain cloud, Peace and love, Rock flames, Perfect, High five, Magic sparks, Ringing phone and Big love](docs/effects-bursts.png)
 
@@ -166,7 +160,7 @@ Hold a gesture up to the camera for a moment and its effect plays from your hand
 
 </details>
 
-In the **Gestures** tab, you can pick any of the 35 special effects for each gesture, or nothing, and turn gestures off. They are on to begin with.
+In the **Gestures** tab, you can pick any of the 71 special effects for each gesture, or nothing, and turn gestures off. **Season or holiday** sets all nine at once, for example for Halloween. They are on to begin with.
 
 <details>
 <summary><b>See how to choose what a gesture plays</b></summary>
@@ -188,7 +182,7 @@ In the **Gestures** tab, you can pick any of the 35 special effects for each ges
 
 ### Filters
 
-76 filters in nine categories. In the **Adjust** tab you can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
+132 filters in 18 categories, ten of them for [seasons and holidays](#seasons-and-holidays). In the **Adjust** tab you can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
 
 <details>
 <summary><b>See the filters in the app</b></summary>
@@ -253,10 +247,158 @@ In the **Gestures** tab, you can pick any of the 35 special effects for each ges
 
 </details>
 
+### Seasons and holidays
+
+Backgrounds, Filters, Effects and Keep on each have a switch at the top: **All year** or **Seasons and holidays**. The second one opens at the holiday that comes next. There are 32 backgrounds, 64 filters, 61 lasting effects and 36 special effects for them.
+
+<details>
+<summary><b>See the switch in the app</b></summary>
+
+![The Background tab with the holidays, and a haunted house behind a person](docs/holidays.png)
+
+</details>
+
+<details>
+<summary><b>Backgrounds for all of them</b></summary>
+
+![Haunted house, Spooky forest, Pumpkin patch, Autumn leaves, Autumn woods, Harvest table, Santa's village, Christmas tree, Cosy Christmas, Candy cane lane, New Year fireworks, Golden sparkle, Lantern festival, Midnight clock, Floating hearts, Rose wall, Lucky clovers, Rainbow hills, Blossom branch, Easter meadow, Palm sunset, Swimming pool, Tropical beach, Fireworks on the lake, Stars and stripes, Rustic flag, Birthday balloons, Diwali night, Hanukkah lights, Carnival lights, Rainbow silk and Day of the Dead](docs/backgrounds-holidays.png)
+
+</details>
+
+<details>
+<summary><b>Special effects for all of them</b></summary>
+
+![Bat swarm, Boo!, Trick or treat, Witch flight, Spider drop, Leaf whirl, Turkey run, Harvest shower, Jingle bells, Snow swirl, Candy canes, Midnight countdown, Champagne pop, Firecrackers, Lucky envelopes, Cupid's arrow, Love letters, Heart fireworks, Lucky clovers, Pot of gold, Over the rainbow, Egg surprise, Egg toss, Bunny hop, Big splash, Ice cream party, Beach balls, Freedom fireworks, Star salute, Bottle rockets, Happy birthday, Colour powder, Bead toss, Marigold shower, Spinning dreidels and Rainbow blast](docs/effects-bursts-holidays.png)
+
+</details>
+
+<details>
+<summary><b>Halloween</b></summary>
+
+Lasting effects:
+
+![Witch hat, Pumpkin head, Vampire, Zombie, Floating ghosts, Flying bats, Cobwebs, Haunted fog and Falling sweets](docs/effects-halloween.png)
+
+Filters:
+
+![Jack-o'-lantern, Haunted, Witching hour, Vampire night, Toxic slime and Midnight movie](docs/filters-halloween.png)
+
+</details>
+
+<details>
+<summary><b>Autumn and Thanksgiving</b></summary>
+
+Lasting effects:
+
+![Pilgrim hat, Roast turkey hat, Maple leaves and Harvest garland](docs/effects-autumn.png)
+
+Filters:
+
+![Golden leaves, Pumpkin spice, Harvest table, Cosy flannel, Foggy October and Cranberry](docs/filters-autumn.png)
+
+</details>
+
 <details>
 <summary><b>Christmas</b></summary>
 
-![Christmas morning, Candlelight, Mulled wine, Evergreen, Gingerbread, Frosty, Silver bells and Christmas card](docs/filters-christmas.png)
+Lasting effects:
+
+![Christmas lights, Garland, Hanging baubles, Santa's sleigh, Santa hat, Reindeer, Elf, Snowman, Christmas treats, Frosted window, Snow, Christmas tree hat and Candy cane frame](docs/effects-christmas.png)
+
+Filters:
+
+![Christmas morning, Candlelight, Mulled wine, Evergreen, Gingerbread, Frosty, Silver bells, Christmas card, North Pole and Sugar plum](docs/filters-christmas.png)
+
+</details>
+
+<details>
+<summary><b>New Year and Lunar New Year</b></summary>
+
+Lasting effects:
+
+![New Year glasses, Gold party hat, Fireworks sky, Gold streamers, Red lanterns and Golden dragon](docs/effects-new-year.png)
+
+Filters:
+
+![Midnight gold, Champagne, Silver sparkle, Party lights, Fresh start and Lucky red](docs/filters-new-year.png)
+
+</details>
+
+<details>
+<summary><b>Valentine's</b></summary>
+
+Lasting effects:
+
+![Heart headband, Kiss marks, Rose frame and Heart lights](docs/effects-valentines.png)
+
+Filters:
+
+![Rose tint, Sweetheart, Red velvet, Love letter, Candy hearts and Candlelit dinner](docs/filters-valentines.png)
+
+</details>
+
+<details>
+<summary><b>St Patrick's</b></summary>
+
+Lasting effects:
+
+![Leprechaun, Shamrock glasses, Falling shamrocks and Rainbow and gold](docs/effects-st-patricks.png)
+
+Filters:
+
+![Emerald, Pot of gold, Irish mist, Lucky clover, Rainbow's end and Cosy pub](docs/filters-st-patricks.png)
+
+</details>
+
+<details>
+<summary><b>Easter and spring</b></summary>
+
+Lasting effects:
+
+![Easter bonnet, Chick hat, Egg garland and Spring meadow](docs/effects-easter.png)
+
+Filters:
+
+![Spring morning, Pastel egg, Cherry blossom, Buttercup, April shower and Fresh meadow](docs/filters-easter.png)
+
+</details>
+
+<details>
+<summary><b>Summer</b></summary>
+
+Lasting effects:
+
+![Sun hat, Snorkel, Tropical leaves and Sunshine](docs/effects-summer.png)
+
+Filters:
+
+![Endless summer, Pool day, Tropical punch, Heatwave, Beach polaroid and Campfire](docs/filters-summer.png)
+
+</details>
+
+<details>
+<summary><b>4th of July</b></summary>
+
+Lasting effects:
+
+![Stars and stripes hat, Stars and stripes glasses, Flag bunting, Red, white and blue fireworks and Sparklers](docs/effects-4th-of-july.png)
+
+Filters:
+
+![Red, white and blue, Fireworks night, Backyard barbecue, Old glory, Sparkler and Blue ribbon](docs/filters-4th-of-july.png)
+
+</details>
+
+<details>
+<summary><b>Festivals: birthdays, Day of the Dead, Carnival, Diwali, Hanukkah and Pride</b></summary>
+
+Lasting effects:
+
+![Birthday cake hat, Balloon frame, Sugar skull, Paper banners, Carnival mask, Diwali lamps, Hanukkah candles and Rainbow glow](docs/effects-festivals.png)
+
+Filters:
+
+![Birthday bright, Festival of lights, Menorah blue, Carnival, Marigold and Holi colours](docs/filters-festivals.png)
 
 </details>
 

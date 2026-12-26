@@ -32,7 +32,7 @@ namespace Deskside
                 var place = each;
                 check("background: " + place.Name, delegate
                 {
-                    var shade = place.Make(); var a = new Pic(160, 90); var b = new Pic(160, 90); Places.Draw(shade, a.Px, 160, 90, 3); Places.Draw(shade, b.Px, 160, 90, 4.5f); int kinds = 0; var seen = new bool[4096];
+                    var a = new Pic(160, 90); var b = new Pic(160, 90); if (place.Stage != null) { var draw = place.Stage(160, 90); draw(a.Px, 3); draw(b.Px, 4.5f); } else { var shade = place.Make(); Places.Draw(shade, a.Px, 160, 90, 3); Places.Draw(shade, b.Px, 160, 90, 4.5f); } int kinds = 0; var seen = new bool[4096];
                     for (int i = 0; i < a.Px.Length; i += 4) { int k = a.Px[i] >> 4 | a.Px[i + 1] >> 4 << 4 | a.Px[i + 2] >> 4 << 8; if (!seen[k]) { seen[k] = true; kinds++; } }
                     bool moved = !a.Px.SequenceEqual(b.Px); Must(kinds > 8, "looks empty"); Must(moved == place.Moves, place.Moves ? "doesn't move" : "moves"); return null;
                 });

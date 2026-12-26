@@ -189,7 +189,11 @@ namespace Deskside
         string spot;
 
         // The categories in one place, as a row of buttons.
-        class Strip : WrapPanel { public List<string> Names = new List<string>(); public List<Action> Shows = new List<Action>(); }
+        class Strip : WrapPanel
+        {
+            public List<string> Names = new List<string>(); public List<Action> Shows = new List<Action>(); public Dictionary<string, Func<int>> Used = new Dictionary<string, Func<int>>();
+            public Border Halves; public Button Year, Season; public bool Stay;   // the switch above it, and whether picking keeps the page where it is
+        }
         // A switch that screen readers and voice control can use as well. The usual one only changes its look for them, without telling the app.
         class Toggle : CheckBox
         {
@@ -841,18 +845,48 @@ namespace Deskside
 
         // One category of effects, filters or sliders. One shows at a time, picked from the row of buttons above them, and a dot marks the ones with something on.
         Panel Menu(Panel into, string key, string text, int count, Func<int> used, bool shortNames, out Action again) { var inside = new Tiles { Margin = new Thickness(0, 2, 0, 8), Short = shortNames }; again = Menu(into, inside, key, text, count, " effects", used); return inside; }
-        Action Menu(Panel into, Panel inside, string set, string text, int count, string kind, Func<int> used)
+        Action Menu(Panel into, Panel inside, string set, string text, int count, string kind, Func<int> used, bool stay = false)
         {
-            var strip = into.Children.OfType<Strip>().FirstOrDefault(); if (strip == null) into.Children.Add(strip = new Strip { Margin = new Thickness(0, 0, -6, 6) });
-            var pill = new Button(); pill.SetResourceReference(StyleProperty, "Pill"); pill.Click += delegate { settings.Picked[set] = text; saveSoon.Stop(); saveSoon.Start(); foreach (var each in strip.Shows) each(); scroller.ScrollToTop(); };
-            strip.Names.Add(text); strip.Children.Add(pill); into.Children.Add(inside);
+            var strip = into.Children.OfType<Strip>().FirstOrDefault(); if (strip == null) into.Children.Add(strip = MenuStrip(into, set, stay));
+            var pill = new Button(); pill.SetResourceReference(StyleProperty, "Pill"); pill.Click += delegate { PickMenu(strip, set, text); };
+            strip.Names.Add(text); if (used != null) strip.Used[text] = used; strip.Children.Add(pill); into.Children.Add(inside);
             Action show = delegate
             {
-                int on = used == null ? 0 : used(); strip.Visibility = strip.Names.Count > 1 ? Visibility.Visible : Visibility.Collapsed; bool open = Picked(set, strip.Names) == text;
+                int on = used == null ? 0 : used(); string picked = Picked(set, strip.Names); strip.Visibility = strip.Names.Count > 1 ? Visibility.Visible : Visibility.Collapsed; bool open = picked == text;
+                pill.Visibility = Occasions.Is(text) == Occasions.Is(picked) ? Visibility.Visible : Visibility.Collapsed;
                 inside.Visibility = open ? Visibility.Visible : Visibility.Collapsed; pill.Tag = open ? "on" : null; pill.Content = text + (on > 0 ? "  \u2022" : "");
                 AutomationProperties.SetName(pill, text + ", " + count + kind + (on > 0 ? ", " + on + " on" : "") + (open ? ", selected" : ""));
             };
             strip.Shows.Add(show); foreach (var each in strip.Shows) each(); return show;
+        }
+        // Opens a category, and remembers it.
+        void PickMenu(Strip strip, string set, string text)
+        {
+            settings.Picked[set] = text; if (!Occasions.Is(text)) settings.Picked[set + " year"] = text; saveSoon.Stop(); saveSoon.Start(); foreach (var each in strip.Shows) each(); if (!strip.Stay) scroller.ScrollToTop();
+        }
+        // The row of categories, with a switch above it between the ones for all year and the ones for seasons and holidays.
+        Strip MenuStrip(Panel into, string set, bool stay)
+        {
+            var strip = new Strip { Margin = new Thickness(0, 0, -6, 6), Stay = stay }; var both = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 }; strip.Year = new Button { Content = "All year" }; strip.Season = new Button { Content = "Seasons and holidays" };
+            foreach (var b in new[] { strip.Year, strip.Season }) { b.SetResourceReference(StyleProperty, "DeskTab"); both.Children.Add(b); }
+            strip.Halves = new Border { Child = both, CornerRadius = new CornerRadius(12), Padding = new Thickness(2), Margin = new Thickness(0, 2, 0, 10), BorderThickness = new Thickness(1) }; strip.Halves.SetResourceReference(Border.BorderBrushProperty, "Line"); into.Children.Add(strip.Halves);
+            Func<bool, string> back = delegate(bool season)
+            {
+                // One that's in use, or the holiday that's nearly here, or what was open last.
+                var some = strip.Names.Where(n => Occasions.Is(n) == season).ToList(); string near = Occasions.Near(DateTime.Now), was, inUse = some.FirstOrDefault(n => strip.Used.ContainsKey(n) && strip.Used[n]() > 0); if (inUse != null) return inUse; if (season && some.Contains(near)) return near;
+                return settings.Picked.TryGetValue(set + " year", out was) && some.Contains(was) ? was : some.First();
+            };
+            strip.Year.Click += delegate { if (Occasions.Is(Picked(set, strip.Names))) PickMenu(strip, set, back(false)); }; strip.Season.Click += delegate { if (!Occasions.Is(Picked(set, strip.Names))) PickMenu(strip, set, back(true)); };
+            strip.Shows.Add(delegate
+            {
+                bool now = Occasions.Is(Picked(set, strip.Names)); strip.Halves.Visibility = strip.Names.Any(Occasions.Is) && !strip.Names.All(Occasions.Is) ? Visibility.Visible : Visibility.Collapsed;
+                foreach (bool season in new[] { false, true })
+                {
+                    var b = season ? strip.Season : strip.Year; string name = season ? "Seasons and holidays" : "All year"; int on = strip.Used.Where(u => Occasions.Is(u.Key) == season).Sum(u => u.Value());
+                    b.Tag = season == now ? "on" : null; b.Content = name + (on > 0 ? "  \u2022" : ""); AutomationProperties.SetName(b, name + (on > 0 ? ", " + on + " on" : "") + (season == now ? ", selected" : ""));
+                }
+            });
+            return strip;
         }
 
         // With many devices, only the cameras start unfolded, so the whole list fits.
@@ -1302,7 +1336,7 @@ namespace Deskside
             fx = At(new StackPanel(), "Keep on"); fx0.Children.Add(fx);
             var stay = At(Text("Keep on", null), "-"); stay.FontWeight = FontWeights.SemiBold; stay.Margin = new Thickness(0, 12, 0, 6); fx.Children.Add(stay);
             fx.Children.Add(At(Text("Use as many as you like together. Hats, glasses, masks and faces follow your head and lean with it.", "Quiet"), "-"));
-            var lasting = new List<CheckBox>();
+            var lasting = new List<CheckBox>(); Action onOff = delegate { foreach (var strip in fx.Children.OfType<Strip>()) strip.Shows[0](); };
             foreach (var set in EffectEngine.Groups)
             {
               var here = set.Value; Action count; var some = Menu(fx, "keep", set.Key, here.Length, delegate { return here.Count(settings.Effects.Contains); }, false, out count);
@@ -1314,7 +1348,7 @@ namespace Deskside
                 {
                     settings.Effects.Remove(name); if (c.IsChecked == true) settings.Effects.Add(name);
                     if (preview != null) preview.Effects.On = settings.Effects.ToArray();
-                    count(); saveSoon.Stop(); saveSoon.Start();
+                    count(); some.Dispatcher.BeginInvoke(onOff, DispatcherPriority.Background); saveSoon.Stop(); saveSoon.Start();
                 };
                 c.Checked += flick; c.Unchecked += flick; lasting.Add(c); some.Children.Add(c);
               }
@@ -1448,24 +1482,26 @@ namespace Deskside
             use = delegate(string key)
             {
                 key = Backdrops.Known(key); show(key); on.IsChecked = key != null; if (key == null) settings.Backgrounds.Remove(cam.Id); else { settings.Backgrounds[cam.Id] = key; settings.LastBackground = key; }
-                saveSoon.Stop(); saveSoon.Start(); foreach (var a in marks.Values) a(); foreach (var a in counts) a();
+                saveSoon.Stop(); saveSoon.Start(); foreach (var a in marks.Values) a(); foreach (var a in counts) a(); foreach (var strip in card.Children.OfType<Strip>()) strip.Shows[0]();
             };
             on.Click += delegate { use(on.IsChecked == true ? Backdrops.Known(settings.LastBackground) ?? "Soft blur" : null); }; on.IsChecked = now() != null;
-            Func<string, string, Button> tile = delegate(string key, string name)
+            Func<string, string, bool, Button> tile = delegate(string key, string name, bool moves)
             {
                 var image = new Image { Source = Thumbs.Blank, Stretch = Stretch.Uniform }; RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality); bool asked = false;
                 image.SizeChanged += delegate { image.Clip = new RectangleGeometry(new Rect(0, 0, image.ActualWidth, image.ActualHeight), 5, 5); };
                 image.IsVisibleChanged += delegate { if (image.IsVisible && !asked) { asked = true; Thumbs.Want(key, delegate(BitmapSource b) { image.Source = b; }); } };
                 var under = new TextBlock { Text = name, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(2, 4, 2, 0) };
                 var line = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), IsHitTestVisible = false }; line.SetResourceReference(Border.BorderBrushProperty, "Line"); var framed = new Grid(); framed.Children.Add(image); framed.Children.Add(line);
-                var both = new StackPanel(); both.Children.Add(framed); both.Children.Add(under); var b1 = Button("", false, delegate { use(key); }); b1.SetResourceReference(StyleProperty, "Scene"); b1.Content = both; b1.Margin = new Thickness(-4, 0, 4, 2); b1.ToolTip = name;
+                if (moves) framed.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 2), Margin = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Child = new TextBlock { Text = "Moving", FontSize = 9.5, Foreground = Brushes.White } });
+                var both = new StackPanel(); both.Children.Add(framed); both.Children.Add(under); var b1 = Button("", false, delegate { use(key); }); b1.SetResourceReference(StyleProperty, "Scene"); b1.Content = both; b1.Margin = new Thickness(-4, 0, 4, 2); b1.ToolTip = moves ? name + ", animated" : name; if (moves) AutomationProperties.SetHelpText(b1, "Animated");
                 Action mark = delegate { bool picked = now() == key; b1.Tag = picked ? "on" : null; AutomationProperties.SetName(b1, name + (picked ? ", selected" : "")); }; mark(); marks[key] = mark; return b1;
             };
-            Func<string, IEnumerable<string>, Tiles> group = delegate(string name, IEnumerable<string> all)
+            var moving = new HashSet<string>(Places.Moving.Select(p => p.Name)); Func<string, IEnumerable<string>, Tiles> group = delegate(string name, IEnumerable<string> all)
             {
-                var keys = all.ToList(); var some = new Tiles { Pictures = true, Margin = new Thickness(0, 2, -6, 8) }; counts.Add(Menu(card, some, "background", name, keys.Count, " backgrounds", delegate { return keys.Contains(now()) ? 1 : 0; })); foreach (string k in keys) some.Children.Add(tile(k, k)); return some;
+                var keys = all.ToList(); var some = new Tiles { Pictures = true, Margin = new Thickness(0, 2, -6, 8) }; counts.Add(Menu(card, some, "background", name, keys.Count, " backgrounds", delegate { return keys.Contains(now()) ? 1 : 0; })); foreach (string k in keys) some.Children.Add(tile(k, k, Occasions.Is(name) && moving.Contains(k))); return some;
             };
-            group("Simple", Backdrops.Simple); group("Still", Places.Still.Select(p => p.Name)); group("Animated", Places.Moving.Select(p => p.Name));
+            group("Simple", Backdrops.Simple); group("Still", Places.Still.Select(p => p.Name).Where(n => !Occasions.Has(n))); group("Animated", Places.Moving.Select(p => p.Name).Where(n => !Occasions.Has(n)));
+            foreach (var set in Occasions.Backgrounds) group(set.Key, set.Value);
 
             // The user's own. Files are copied, so the originals can go anywhere.
             var mine = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; var own = new Tiles { Pictures = true, Margin = new Thickness(0, 0, -6, 0) }; var tip = Text("Add pictures, GIFs or videos. They fill the picture and repeat by themselves.", "Quiet"); tip.Margin = new Thickness(0, 0, 0, 8);
@@ -1479,7 +1515,7 @@ namespace Deskside
                 foreach (string k in marks.Keys.Where(k => k.StartsWith("mine:")).ToList()) marks.Remove(k); own.Children.Clear(); var files = new List<string>(); Try(delegate { files = Backdrops.Mine(); }); tip.Visibility = files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 foreach (string each in files)
                 {
-                    string name = each, key = "mine:" + name; var both = new Grid(); both.Children.Add(tile(key, Path.GetFileNameWithoutExtension(name)));
+                    string name = each, key = "mine:" + name; var both = new Grid(); both.Children.Add(tile(key, Path.GetFileNameWithoutExtension(name), false));
                     var remove = Button("\u00D7", false, delegate { RemoveBackground(name, now() == key, use, release, fill); }); remove.Padding = new Thickness(7, 1, 7, 3); remove.Margin = new Thickness(0, 6, 12, 0); remove.HorizontalAlignment = HorizontalAlignment.Right; remove.VerticalAlignment = VerticalAlignment.Top; remove.ToolTip = "Remove " + name; AutomationProperties.SetName(remove, "Remove " + name);
                     both.Children.Add(remove); own.Children.Add(both);
                 }
@@ -1569,7 +1605,7 @@ namespace Deskside
             read(); refreshers.Add(read); return row;
         }
 
-        // The switch for hand gestures, and what each one plays. A row opens to every special effect.
+        // The switch for hand gestures, and what each one plays. A row opens to every special effect, and the first one sets all nine for a season or holiday.
         void GestureRows(Panel fx, Action changed)
         {
             var title = At(Text("Hand gestures", null), "-"); title.FontWeight = FontWeights.SemiBold; title.Margin = new Thickness(0, 0, 0, 6); fx.Children.Add(title);
@@ -1578,23 +1614,54 @@ namespace Deskside
             var kinds = Gestures.All; var list = new StackPanel { Margin = new Thickness(0, 2, 0, 14) }; var refresh = new List<Action>(); string open = null;
             fx.Children.Add(list);
             on.Click += delegate { settings.Gestures = on.IsChecked == true; Try(settings.Save); list.IsEnabled = settings.Gestures; changed(); }; list.IsEnabled = settings.Gestures;
+            // A holiday for all of them at once.
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), MinHeight = 30 }; var choices = new WrapPanel { Margin = new Thickness(0, 4, 0, 10), Visibility = Visibility.Collapsed };
+                var b = Button("", false, delegate { open = open == "set" ? null : "set"; foreach (var a in refresh) a(); }); b.Margin = new Thickness(6, 0, 0, 0); b.MinWidth = 150; DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
+                var l = Text("Season or holiday", null); l.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(l); list.Children.Add(row); list.Children.Add(choices);
+                var line = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 6) }; line.SetResourceReference(Border.BackgroundProperty, "Line"); list.Children.Add(line);
+                var sets = new[] { new KeyValuePair<string, string[]>("Usual", kinds.Select(k => k.Effect).ToArray()) }.Concat(Occasions.Hands).ToList();
+                Action show = delegate
+                {
+                    var plays = kinds.Select(settings.Plays).ToList(); string now = sets.Where(x => x.Value.SequenceEqual(plays)).Select(x => x.Key).FirstOrDefault() ?? "Your own mix"; bool here = open == "set"; b.Content = now; AutomationProperties.SetName(b, "Gestures for " + now + (here ? ", open" : "")); b.ToolTip = here ? "Close" : "Set all nine at once";
+                    choices.Visibility = here ? Visibility.Visible : Visibility.Collapsed; choices.Children.Clear(); if (!here) return;
+                    foreach (var each in sets)
+                    {
+                        var set = each; var c = Button(set.Key, set.Key == now, delegate
+                        {
+                            var before = new Dictionary<string, string>(settings.GestureEffects);
+                            for (int i = 0; i < kinds.Length; i++) if (set.Value[i] == kinds[i].Effect) settings.GestureEffects.Remove(kinds[i].Key); else settings.GestureEffects[kinds[i].Key] = set.Value[i];
+                            Try(settings.Save); open = null; foreach (var a in refresh) a(); changed(); b.Focus();
+                            Say(set.Key == "Usual" ? "Gestures play their usual effects." : "Gestures are set for " + set.Key + ".", delegate { settings.GestureEffects = before; Try(settings.Save); foreach (var a in refresh) a(); changed(); });
+                        });
+                        AutomationProperties.SetName(c, "All gestures: " + set.Key + (set.Key == now ? ", selected" : "")); choices.Children.Add(c);
+                    }
+                };
+                refresh.Add(show); show();
+            }
             foreach (var each in kinds)
             {
-                var g = each; var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), MinHeight = 30 }; var choices = new WrapPanel { Margin = new Thickness(0, 4, 0, 10), Visibility = Visibility.Collapsed };
-                var b = Button("", false, delegate { open = open == g.Key ? null : g.Key; foreach (var a in refresh) a(); }); b.Margin = new Thickness(6, 0, 0, 0); b.MinWidth = 150; DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
+                var g = each; var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), MinHeight = 30 }; var choices = new StackPanel { Margin = new Thickness(0, 6, 0, 10), Visibility = Visibility.Collapsed };
+                var b = Button("", false, delegate { open = open == g.Key ? null : g.Key; if (open != null) { string plays = settings.Plays(g); var home = EffectEngine.BurstGroups.FirstOrDefault(x => x.Value.Contains(plays)); if (home.Key != null) settings.Picked["gesture"] = home.Key; } foreach (var a in refresh) a(); }); b.Margin = new Thickness(6, 0, 0, 0); b.MinWidth = 150; DockPanel.SetDock(b, Dock.Right); row.Children.Add(b);
                 var l = Text(g.Name, null); l.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(l); list.Children.Add(row); list.Children.Add(choices);
                 Action show = delegate
                 {
                     string plays = settings.Plays(g); bool here = open == g.Key; b.Content = plays == "" ? "Nothing" : plays; AutomationProperties.SetName(b, g.Name + " plays " + (plays == "" ? "nothing" : plays) + (here ? ", open" : "")); b.ToolTip = here ? "Close" : "Choose what it plays";
                     choices.Visibility = here ? Visibility.Visible : Visibility.Collapsed; choices.Children.Clear(); if (!here) return;
-                    foreach (string name in new[] { "" }.Concat(EffectEngine.BurstGroups.SelectMany(s => s.Value)))
+                    Func<string, Button> choice = delegate(string pick)
                     {
-                        string pick = name; string text = pick == "" ? "Nothing" : pick; var c = Button(text, pick == plays, delegate
+                        string text = pick == "" ? "Nothing" : pick; var c = Button(text, pick == plays, delegate
                         {
                             if (pick == g.Effect) settings.GestureEffects.Remove(g.Key); else settings.GestureEffects[g.Key] = pick;
                             Try(settings.Save); open = null; foreach (var a in refresh) a(); changed(); b.Focus();
                         });
-                        AutomationProperties.SetName(c, g.Name + ": " + text + (pick == plays ? ", selected" : "")); choices.Children.Add(c);
+                        AutomationProperties.SetName(c, g.Name + ": " + text + (pick == plays ? ", selected" : "")); return c;
+                    };
+                    var none = choice(""); none.HorizontalAlignment = HorizontalAlignment.Left; choices.Children.Add(none);
+                    foreach (var each2 in EffectEngine.BurstGroups)
+                    {
+                        var some = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) }; foreach (string name in each2.Value) some.Children.Add(choice(name));
+                        Menu(choices, some, "gesture", each2.Key, each2.Value.Length, " effects", each2.Value.Contains(plays) ? delegate { return 1; } : (Func<int>)null, true);
                     }
                 };
                 refresh.Add(show); show();
@@ -1909,7 +1976,7 @@ namespace Deskside
         // Draws each page of this window (not the desktop) to PNG files, for checking the layout. The camera stays off.
         static List<string> Steps(MainWindow window)
         {
-            return window.DeskTabs.SelectMany(t => { var parts = t == "Background" ? new List<string> { "Simple", "Still", "Animated", "My own" } : window.Desk(t).ToList(); return parts.Count == 0 ? new[] { t } : parts.Select(p => t + "/" + p); }).ToList();
+            return window.DeskTabs.SelectMany(t => { var parts = t == "Background" ? new List<string> { "Simple", "Still", "Animated", "My own", "Halloween", "Christmas", "4th of July" } : window.Desk(t).ToList(); return parts.Count == 0 ? new[] { t } : parts.Select(p => t + "/" + p); }).ToList();
         }
         static async Task Screens(Application app, MainWindow window, string folder)
         {
@@ -2143,6 +2210,23 @@ namespace Deskside
         {
             const int w = 1280, h = 720; var card = TestCard(w, h);
             check("every special effect is in one menu", delegate { return EffectEngine.BurstGroups.SelectMany(g => g.Value).OrderBy(n => n).SequenceEqual(EffectEngine.Bursts.OrderBy(n => n)) ? null : "missing or twice"; });
+            check("no effect or filter is there twice", delegate { var all = EffectEngine.Lasting.Concat(EffectEngine.Bursts).ToList(); var twice = all.GroupBy(n => n).Concat(Filter.Sets.SelectMany(x => x.Value).Select(f => f.Key).Where(n => n != "None").GroupBy(n => n)).FirstOrDefault(g => g.Count() > 1); return twice == null ? null : twice.Key; });
+            check("every season and holiday has something of everything", delegate
+            {
+                foreach (string o in Occasions.Names)
+                {
+                    if (EffectEngine.Groups.Count(g => g.Key == o) != 1) return o + " has no lasting effects"; if (EffectEngine.BurstGroups.Count(g => g.Key == o) != 1) return o + " has no special effects"; if (Filter.Sets.Count(g => g.Key == o) != 1) return o + " has no filters";
+                    var b = Occasions.Backgrounds.Where(x => x.Key == o).SelectMany(x => x.Value).ToList(); if (b.Count == 0 || b.Any(n => Backdrops.Built(n) == null)) return o + " has a background that isn't there";
+                    var nine = Occasions.Hands.Where(x => x.Key == o).SelectMany(x => x.Value).ToList(); if (nine.Count != Gestures.All.Length || nine.Any(n => !EffectEngine.Bursts.Contains(n))) return o + " has a gesture that plays nothing";
+                }
+                return Occasions.Backgrounds.SelectMany(b => b.Value).GroupBy(n => n).Any(g => g.Count() > 1) ? "a background is there twice" : null;
+            });
+            check("the next holiday is the right one", delegate
+            {
+                foreach (var each in new[] { "2026-01-01 New Year", "2026-02-10 Valentine's", "2026-03-10 St Patrick's", "2026-04-05 Easter", "2027-03-28 Easter", "2026-04-08 Summer", "2026-07-04 4th of July", "2026-07-05 Summer", "2026-09-10 Autumn", "2026-10-31 Halloween", "2026-11-26 Autumn", "2026-12-25 Christmas", "2026-12-31 New Year" })
+                { string near = Occasions.Near(DateTime.Parse(each.Substring(0, 10), System.Globalization.CultureInfo.InvariantCulture)); if (near != each.Substring(11)) return each + ": " + near; }
+                return Occasions.Easter(2026) == new DateTime(2026, 4, 5) && Occasions.Easter(2024) == new DateTime(2024, 3, 31) && Occasions.Easter(2038) == new DateTime(2038, 4, 25) ? null : "Easter is on the wrong day";
+            });
             check("every effect has its drawing", delegate { var e = new EffectEngine(); return EffectEngine.Lasting.Concat(EffectEngine.Bursts).FirstOrDefault(n => !e.Draws(n)); });
             check("everything worn draws from every side", delegate
             {

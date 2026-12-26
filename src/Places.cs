@@ -21,18 +21,25 @@ namespace Deskside
     delegate V Shade(float x, float y, float t);
 
     // One background. A moving one says how many pictures a second it needs and how wide to draw them; the slow ones are blended in between, which looks as smooth for much less work.
-    class Place { public string Name; public Func<Shade> Make; public int Pace, Across; public bool Moves { get { return Pace > 0; } } public bool Blends { get { return Pace < 15; } } }
+    class Place { public string Name; public Func<Shade> Make; public Func<int, int, Action<byte[], float>> Stage; public int Pace, Across; public bool Moves { get { return Pace > 0; } } public bool Blends { get { return Pace < 15; } } }
 
-    static class Places
+    static partial class Places
     {
         const float Wide = 16 / 9f, Tau = 6.2831853f;
         public static readonly Place[] Still = {
             New("Window light", WindowLight), New("Brick loft", Brick), New("Library", Library), New("Wood and light", Slats), New("Hex lights", Hexagons), New("City at night", City),
-            New("Mountain lake", Lake), New("Misty forest", Mist), New("Desert dunes", Dunes), New("Quiet beach", Beach), New("Ringed planet", Planet), New("Blue hour", () => Blend(0x10204A, 0x3D5FC4, 0xB18CE6, 0x18B5C9)), New("Peach", () => Blend(0xF7B58C, 0xF28C8C, 0xF9DCC0, 0xD98BB4)) };
+            New("Mountain lake", Lake), New("Misty forest", Mist), New("Desert dunes", Dunes), New("Quiet beach", Beach), New("Ringed planet", Planet), New("Blue hour", () => Blend(0x10204A, 0x3D5FC4, 0xB18CE6, 0x18B5C9)), New("Peach", () => Blend(0xF7B58C, 0xF28C8C, 0xF9DCC0, 0xD98BB4)),
+            Painted("Pumpkin patch"), Painted("Autumn woods"), Painted("Harvest table"), Painted("Cosy Christmas"), Painted("Candy cane lane"), Painted("Midnight clock"), Painted("Rose wall"), Painted("Rainbow hills"), Painted("Easter meadow"),
+            Painted("Tropical beach"), New("Rustic flag", RusticFlag), Painted("Day of the Dead") };
         public static readonly Place[] Moving = {
             New("Northern lights", Aurora, 10, 480), New("Rainy window", Rain, 20, 640), New("Fireplace", Fire, 20, 640), New("Snowy forest", Snow, 20, 640), New("Christmas tree", Tree, 12, 640), New("Above the clouds", Clouds, 8, 640), New("Sunset sea", Sea, 14, 640),
-            New("Under the sea", Reef, 20, 640), New("Nebula", Nebula, 5, 640), New("Light speed", Stars, 30, 640), New("Neon drive", Drive, 30, 640), New("Blue silk", () => Silk(0x050A24, 0x1B4BD8, 0x7FD6FF), 8, 480), New("Rose silk", () => Silk(0x22061C, 0xC2306E, 0xFFC09A), 8, 480), New("Lava lamp", Lava, 12, 480) };
+            New("Under the sea", Reef, 20, 640), New("Nebula", Nebula, 5, 640), New("Light speed", Stars, 30, 640), New("Neon drive", Drive, 30, 640), New("Blue silk", () => Silk(0x050A24, 0x1B4BD8, 0x7FD6FF), 8, 480), New("Rose silk", () => Silk(0x22061C, 0xC2306E, 0xFFC09A), 8, 480), New("Lava lamp", Lava, 12, 480),
+            Painted("Haunted house", 20), Painted("Spooky forest", 20), Painted("Autumn leaves", 24), Painted("Santa's village", 24), Painted("New Year fireworks", 24), Painted("Golden sparkle", 20), Painted("Lantern festival", 20), Painted("Floating hearts", 24), Painted("Lucky clovers", 24),
+            Painted("Blossom branch", 24), Painted("Palm sunset", 20), New("Swimming pool", Pool, 20, 640), Painted("Fireworks on the lake", 24), New("Stars and stripes", Flag, 20, 640), Painted("Birthday balloons", 24), Painted("Diwali night", 20), Painted("Hanukkah lights", 20), Painted("Carnival lights", 20), New("Rainbow silk", RainbowSilk, 8, 480) };
         static Place New(string name, Func<Shade> make, int pace = 0, int across = 0) { return new Place { Name = name, Make = make, Pace = pace, Across = across }; }
+
+        // Painted as a picture first, with things moving in front of it.
+        static Place Painted(string name, int pace = 0) { return new Place { Name = name, Stage = (w, h) => EffectEngine.Scene(name, w, h), Pace = pace, Across = 960 }; }
 
         // ---- tools
 
