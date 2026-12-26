@@ -182,7 +182,7 @@ In the **Gestures** tab, you can pick any of the 71 special effects for each ges
 
 ### Filters
 
-132 filters in 18 categories, ten of them for [seasons and holidays](#seasons-and-holidays). In the **Adjust** tab you can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it.
+132 filters in 18 categories, ten of them for [seasons and holidays](#seasons-and-holidays). In the **Adjust** tab you can also mix your own with 24 sliders, such as smooth skin, clarity, bright and dark areas and film grain, and save it. Every category starts with **None**, which turns the filter off.
 
 <details>
 <summary><b>See the filters in the app</b></summary>

@@ -1375,7 +1375,8 @@ namespace Deskside
                   if (!set.All.Any()) continue;
                   var plain = new Filter(); var all = set.All.Where(x => !x.Value.Same(plain)).ToList(); Func<int> used = delegate { return all.Any(x => x.Value.Same(filter)) ? 1 : 0; };
                   var some = new Tiles { Margin = new Thickness(0, 2, 0, 8), Short = set.Name != "My filters" }; Menu(chips, some, "filter", set.Name, all.Count, " filters", used);
-                  foreach (var each in set.All)
+                  // "None" comes first everywhere, so a filter can be turned off from any category.
+                  foreach (var each in Filter.Ready.Where(x => x.Key == "None").Concat(set.All.Where(x => x.Key != "None")))
                   {
                     var f = each.Value; string name = each.Key; bool mine = settings.Filters.ContainsKey(name) && settings.Filters[name] == f, on = f.Same(filter);
                     Action choose = delegate { use(f.Copy()); foreach (var s in sliders) s(); fill(); };
