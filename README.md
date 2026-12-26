@@ -451,6 +451,7 @@ Set up your picture the way you like, open the **Profiles** tab, give it a name 
 
 - Closing the window hides Deskside by the clock on the taskbar, and your camera keeps running for other apps. Click the icon to open it, or right-click it to quit.
 - It checks for updates every 5 minutes, shows a Windows notification, then closes, installs and opens again. It waits while your camera is on.
+- If you update while your camera is on, with **Restart and update** or a new installer, the preview comes back on by itself. You can turn this off in **Settings**, under **Updates**.
 - While an update waits, the edge of the window glows and a **Restart and update** button shows at the top.
 - A What's new pop-up shows what changed after an update.
 - Your settings are remembered. You can change all of this in Settings.

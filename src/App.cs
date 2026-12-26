@@ -69,6 +69,8 @@ namespace Deskside
         public string Seen;            // the version whose changes were last shown
         public string Last;            // the page that was open
         public bool AutoUpdate = true; public string UpdateTried;   // the last version it tried to install by itself
+        public bool ResumeCamera = true;   // turn the preview back on after an update that interrupted it
+        public string Resume;          // the preview to turn back on after an update: when it closed, from which version, and the page of the camera
         public double[] FullSize, CompactSize;   // width and height the window was left at in each mode
         public Dictionary<string, string> Picked = new Dictionary<string, string>();   // the open tab, the part shown under each tab, and which device lists are folded
         public List<string> Closed = new List<string>();   // the same from versions before 1.5
@@ -326,7 +328,7 @@ namespace Deskside
             if (problem != null) Say(problem);
             Try(delegate { CameraSetup.Refresh(); if (CameraSetup.IsOn) pipe = FramePipe.Create(); });
             // Wait for Loaded: background results only return to this thread once the app is running.
-            Loaded += delegate { if (KeepSizes) StayAround(); Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) TellUpdated(); if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
+            Loaded += delegate { bool updating = settings.UpdateTried != null; if (KeepSizes) StayAround(); Try(delegate { Scan(); }); fast.Start(); slow.Start(); if (KeepSizes) { TellUpdated(); TurnBackOn(updating); } if (KeepSizes && settings.AutoUpdate) CheckForUpdate(true, null); };
             updates.Tick += delegate { if (KeepSizes && settings.AutoUpdate) CheckForUpdate(false, null); };
             updates.Start(); listen.Tick += delegate { Try(Answer); }; listen.Start();
             // Waits until the camera has been off for a moment, so turning it straight back on isn't interrupted.
@@ -359,7 +361,7 @@ namespace Deskside
         {
             tray = new Tray(Untuck, Quit); string here = AppDomain.CurrentDomain.BaseDirectory;
             signals.Add(Running.Listen(here, "show", delegate { Dispatcher.BeginInvoke((Action)Untuck); }));
-            signals.Add(Running.Listen(here, "quit", delegate { Dispatcher.BeginInvoke((Action)Quit); }));
+            signals.Add(Running.Listen(here, "quit", delegate { Dispatcher.BeginInvoke((Action)delegate { NoteLive(); Quit(); }); }));
             if (StartHidden) { Hide(); ShowInTaskbar = true; WindowState = WindowState.Normal; }
         }
 
@@ -478,7 +480,7 @@ namespace Deskside
                 updateText.VerticalAlignment = VerticalAlignment.Center; AutomationProperties.SetLiveSetting(updateText, AutomationLiveSetting.Polite); updateBar.SetResourceReference(Border.BackgroundProperty, "Selected"); updateBar.SetResourceReference(Border.BorderBrushProperty, "Accent");
                 var row = new DockPanel(); row.Children.Add(restart); row.Children.Add(updateText); updateBar.Child = row;
             }
-            updateText.Text = "Deskside " + ready.Version + (Tried ? " didn't install by itself. Try again here." : !settings.AutoUpdate ? " is ready." : live != null ? " is ready. It installs when you turn your camera off, or right now." : " is ready. Deskside restarts in a moment to install it.");
+            updateText.Text = "Deskside " + ready.Version + (Tried ? " didn't install by itself. Try again here." : !settings.AutoUpdate ? " is ready." : live != null ? " is ready. It installs when you turn your camera off, or right now." + (settings.ResumeCamera ? " Your camera comes back on afterwards." : "") : " is ready. Deskside restarts in a moment to install it.");
             updateBar.Visibility = Visibility.Visible; glow.Start(this);
         }
 
@@ -524,6 +526,27 @@ namespace Deskside
             if (StartHidden) tray.Notify("Deskside was updated to " + Update.Current, "Click to see what's new.");
         }
 
+        // An installer someone runs by hand asks to quit as well, so this is noted then too. A camera that's only on because another app asked starts again by itself.
+        void NoteLive() { if (settings.ResumeCamera && live != null && beganFor == null) settings.Resume = DateTime.UtcNow.Ticks + " " + Update.Current + " " + liveId; }
+
+        // Turns the preview back on if an update interrupted it, but never after simply closing and opening Deskside.
+        async void TurnBackOn(bool updating)
+        {
+            if (settings.Resume == null) return; var was = settings.Resume.Split(new[] { ' ' }, 3); settings.Resume = null; Try(settings.Save); long at;
+            if (was.Length < 3 || !long.TryParse(was[0], out at) || !updating && was[1] == Update.Current.ToString()) return;
+            double ago = (DateTime.UtcNow.Ticks - at) / (double)TimeSpan.TicksPerMinute; if (ago < 0 || ago > 10) return;
+            // The webcam may need a moment, and someone may have gone to another page by then.
+            string page = selected, id = was[2]; bool failed = false;
+            for (int go = 0; go < 6; go++)
+            {
+                if (go > 0) await Task.Delay(1000); if (leaving || quitting || live != null) return; if (!cameras.Any(c => "cam:" + c.Id == id)) continue;
+                if (failed && selected != id) return; bool began = false;
+                Try(delegate { Select(id); if (selected != id || begin == null) return; began = true; begin(); });
+                if (!began) continue; if (live == null) { failed = true; continue; }
+                if (failed) noticeBar.Visibility = Visibility.Collapsed; if (page != null && page != id && !failed) Select(page); browsing = false; Arrange(); return;
+            }
+        }
+
         // The notification gets a moment to be read. The camera may have been turned on meanwhile.
         async void InstallNow(int pause)
         {
@@ -536,9 +559,9 @@ namespace Deskside
         void StartUpdate(bool reopen)
         {
             if (leaving) return;
-            settings.UpdateTried = ready.Version.ToString(); Try(settings.Save);
+            settings.UpdateTried = ready.Version.ToString(); if (reopen) NoteLive(); Try(settings.Save);
             try { ready.Install(reopen, !IsVisible ? " /background" : WindowState == WindowState.Minimized ? " /minimized" : ""); }
-            catch (System.ComponentModel.Win32Exception e) { Say("The update couldn't start: " + e.Message); return; }
+            catch (System.ComponentModel.Win32Exception e) { settings.Resume = null; Try(settings.Save); Say("The update couldn't start: " + e.Message); return; }
             leaving = true; if (reopen) Close();
         }
 
@@ -1801,9 +1824,11 @@ namespace Deskside
             spot = "Settings/Updates"; var news = Card("Updates", "New versions come from Deskside's page on GitHub. Deskside checks every 5 minutes, tells you when there's an update, then closes, installs it and opens again. It never does that while your camera is on.");
             var state = Text("", "Quiet"); state.Margin = new Thickness(0, 6, 0, 0); AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
             var own = new Toggle { Content = "Update automatically", IsChecked = settings.AutoUpdate, Margin = new Thickness(0, 0, 0, 12) };
-            RoutedEventHandler ownSet = delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); }; own.Checked += ownSet; own.Unchecked += ownSet;
+            RoutedEventHandler ownSet = delegate { settings.AutoUpdate = own.IsChecked == true; Try(settings.Save); }; own.Checked += ownSet; own.Unchecked += ownSet; own.Margin = new Thickness(0, 0, 0, 6);
+            var again = new Toggle { Content = "Turn my camera back on after an update", IsChecked = settings.ResumeCamera, Margin = new Thickness(0, 0, 0, 12), ToolTip = Tip("If you update while the preview is on, it comes back on by itself. If the camera was off, it stays off.") };
+            RoutedEventHandler againSet = delegate { settings.ResumeCamera = again.IsChecked == true; Try(settings.Save); if (ready != null) OfferUpdate(); }; again.Checked += againSet; again.Unchecked += againSet;
             var look = Button("Check for updates", false, delegate { CheckForUpdate(false, delegate(string s) { state.Text = s; }); }); look.HorizontalAlignment = HorizontalAlignment.Left;
-            news.Children.Add(own); news.Children.Add(look); news.Children.Add(state);
+            news.Children.Add(own); news.Children.Add(again); news.Children.Add(look); news.Children.Add(state);
             var changes = Card("What's new", null); newsCard = (FrameworkElement)changes.Parent; var notes = new StackPanel(); Button open = null;
             open = Button(newsOpen ? "Hide" : "Show what's new", false, delegate { newsOpen = !newsOpen; open.Content = newsOpen ? "Hide" : "Show what's new"; FillNews(notes); });
             open.HorizontalAlignment = HorizontalAlignment.Left; changes.Children.Add(open); changes.Children.Add(notes); FillNews(notes);

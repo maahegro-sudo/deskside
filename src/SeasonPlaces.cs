@@ -349,7 +349,7 @@ namespace Deskside
             var flat = Bake(1280, 720, (x, y, t) => Stripes(x / Wide, y));
             return (x, y, t) =>
             {
-                float p = x * 4.4f + y * 1.3f - t * 1.5f, q = x * 8.6f - y * 2.1f - t * 2.3f, big = 0.35f + 0.65f * x / Wide, high = (Sin(p) * 0.03f + Sin(q) * 0.011f) * big, slope = ((float)Math.Cos(p) * 0.62f + (float)Math.Cos(q) * 0.4f) * big;
+                float p = x * 4.4f + y * 1.3f - t * 1.5f, q = x * 8.6f - y * 2.1f - t * 2.3f, big = 0.35f + 0.65f * x / Wide, high = (Sin(p) * 0.03f + Sin(q) * 0.011f) * big, slope = (Cos(p) * 0.62f + Cos(q) * 0.4f) * big;
                 V c = flat(0.027f + (x + high * 0.35f) * 0.97f, 0.05f + y * 0.9f + high, 0); float light = 0.86f + 0.3f * slope, weave = 0.985f + 0.03f * Fog(x * 40, y * 40); return c * (light * weave) + new V(1, 0.97, 0.92) * (0.1f * Ease(0.55f, 1, slope));
             };
         }

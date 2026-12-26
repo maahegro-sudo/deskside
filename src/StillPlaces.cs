@@ -128,12 +128,15 @@ namespace Deskside
         static Shade PaperHills(int[] tones, float pace)
         {
             var all = tones.Select(c => new V(c)).ToArray(); int many = all.Length;
+            Shade sky = (x, y, t) => { V c = all[0]; float sx = x - 1.3f, sy = y - 0.25f, sun = Root(sx * sx + sy * sy); c = Mix(c, all[1], 0.55f * Exp(-sun * 3)); return Mix(c * (1 - 0.12f * Ease(0.125f, 0.1f, sun)), new V(0xFFF3DC), In(sun - 0.095f)); }; if (pace > 0) sky = Bake(960, 540, sky);
+            var lines = Across(many, (i, x, t) => 0.2f + 0.76f * i / many + 0.052f * Sin(x * (2.1f + 0.35f * i) + i * 2.3f + t * pace * (0.6f + 0.13f * i)) + 0.026f * Sin(x * (4.7f - 0.3f * i) + i * 1.1f - t * pace * 0.8f));
             return (x, y, t) =>
             {
-                float s = t * pace; V c = all[0]; float sx = x - 1.3f, sy = y - 0.25f, sun = Root(sx * sx + sy * sy); c = Mix(c, all[1], 0.55f * Exp(-sun * 3)); c = Mix(c * (1 - 0.12f * Ease(0.125f, 0.1f, sun)), new V(0xFFF3DC), In(sun - 0.095f));
-                for (int i = 1; i < many; i++)
+                float part; int column = Column(x, out part) * many; var at = lines(t); int from = many - 1; while (from > 0 && y - Between(at, column + from, many, part) < 0.0012f) from--;   // the nearest that covers the rest
+                V c = from == 0 ? sky(x, y, 0) : new V();
+                for (int i = Math.Max(1, from); i < many; i++)
                 {
-                    float line = 0.2f + 0.76f * i / many + 0.052f * Sin(x * (2.1f + 0.35f * i) + i * 2.3f + s * (0.6f + 0.13f * i)) + 0.026f * Sin(x * (4.7f - 0.3f * i) + i * 1.1f - s * 0.8f), d = y - line; if (d < -0.07f) continue;
+                    float d = y - Between(at, column + i, many, part); if (d < -0.07f) continue;
                     if (d < 0.0012f) c *= 1 - 0.34f * Exp(d * 46) * Ease(-0.07f, -0.05f, d); if (d > -0.0012f) c = Mix(c, all[i] * (1.05f - 0.22f * Ease(0, 0.3f, d)) + new V(0.06, 0.06, 0.06) * Exp(-d * 320), Ease(-0.0012f, 0.0012f, d));
                 }
                 return c * (0.975f + 0.05f * Grain(x, y, 6));

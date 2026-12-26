@@ -1,5 +1,6 @@
 // The backgrounds that come with Deskside, still and moving. Each is a small formula that says which colour a spot has, so there are no image files.
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -9,12 +10,12 @@ namespace Deskside
     struct V
     {
         public float R, G, B;
-        public V(double r, double g, double b) { R = (float)r; G = (float)g; B = (float)b; }
-        public V(int rgb) { R = (rgb >> 16 & 255) / 255f; G = (rgb >> 8 & 255) / 255f; B = (rgb & 255) / 255f; }
-        public static V operator +(V a, V b) { a.R += b.R; a.G += b.G; a.B += b.B; return a; }
-        public static V operator *(V a, V b) { a.R *= b.R; a.G *= b.G; a.B *= b.B; return a; }
-        public static V operator *(V a, float k) { a.R *= k; a.G *= k; a.B *= k; return a; }
-        public static V operator *(V a, double k) { return a * (float)k; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public V(double r, double g, double b) { R = (float)r; G = (float)g; B = (float)b; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public V(int rgb) { R = (rgb >> 16 & 255) * (1 / 255f); G = (rgb >> 8 & 255) * (1 / 255f); B = (rgb & 255) * (1 / 255f); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public static V operator +(V a, V b) { a.R += b.R; a.G += b.G; a.B += b.B; return a; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public static V operator *(V a, V b) { a.R *= b.R; a.G *= b.G; a.B *= b.B; return a; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public static V operator *(V a, float k) { a.R *= k; a.G *= k; a.B *= k; return a; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] public static V operator *(V a, double k) { return a * (float)k; }
     }
 
     // x runs from 0 to 1.78 for a wide picture, y from 0 at the top to 1, t is in seconds.
@@ -67,17 +68,21 @@ namespace Deskside
 
         // ---- tools
 
-        static V Mix(V a, V b, float k) { k = k < 0 ? 0 : k > 1 ? 1 : k; a.R += (b.R - a.R) * k; a.G += (b.G - a.G) * k; a.B += (b.B - a.B) * k; return a; }
-        static V Mix(int a, int b, float k) { return Mix(new V(a), new V(b), k); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static V Mix(V a, V b, float k) { k = k < 0 ? 0 : k > 1 ? 1 : k; a.R += (b.R - a.R) * k; a.G += (b.G - a.G) * k; a.B += (b.B - a.B) * k; return a; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static V Mix(int a, int b, float k) { k = (k < 0 ? 0 : k > 1 ? 1 : k) * (1 / 255f); float l = 1 / 255f - k; V v; v.R = (a >> 16 & 255) * l + (b >> 16 & 255) * k; v.G = (a >> 8 & 255) * l + (b >> 8 & 255) * k; v.B = (a & 255) * l + (b & 255) * k; return v; }
         // From 0 to 1 as x goes from a to b, easing in and out. a may be the larger one.
-        static float Ease(float a, float b, float x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
-        static float Sin(float x) { return (float)Quick.Sin(x); }
-        static float Exp(float x) { return x < -12 ? 0 : Quick.Exp(x); }
-        static float Abs(float x) { return x < 0 ? -x : x; }
-        static float Root(float x) { return (float)Math.Sqrt(x); }
-        static int Floor(float x) { int i = (int)x; return x < i ? i - 1 : i; }
-        static float Part(float x) { return x - Floor(x); }
-        static float Rnd(int x, int y, int k = 0) { unchecked { uint n = (uint)(x * 374761393 + y * 668265263 + k * 1274126177); n = (n ^ n >> 13) * 1274126177; n ^= n >> 16; return (n & 0xFFFFFF) / 16777216f; } }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Ease(float a, float b, float x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Sin(float x)
+        {
+            x = x * 0.15915494f + 0.5f; int whole = (int)x; if (x < whole) whole--; x -= whole + 0.5f; if (x > 0.25f) x = 0.5f - x; else if (x < -0.25f) x = -0.5f - x;
+            float z = x * x; return x * (6.2831853f + z * (-41.341702f + z * (81.605249f + z * (-76.70586f + z * 42.058694f))));
+        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Exp(float x) { return x < -12 ? 0 : Quick.Exp(x); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Abs(float x) { return x < 0 ? -x : x; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Root(float x) { return (float)Math.Sqrt(x); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static int Floor(float x) { int i = (int)x; return x < i ? i - 1 : i; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Part(float x) { return x - Floor(x); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] static float Rnd(int x, int y, int k = 0) { unchecked { uint n = (uint)(x * 374761393 + y * 668265263 + k * 1274126177); n = (n ^ n >> 13) * 1274126177; n ^= n >> 16; return (n & 0xFFFFFF) / 16777216f; } }
 
         // Cloudy noise on a tile that repeats without a seam: worked out once, then only looked up. One tile is 1 wide.
         const int Tile = 512; static readonly float[] cloud = MakeCloud();
@@ -98,10 +103,12 @@ namespace Deskside
             for (int i = 0; i < all.Length; i++) all[i] = (all[i] - low) / (high - low);
             return all;
         }
-        static float Fog(float x, float y)
+        // The same numbers in one place in memory that never moves, which is quicker to read from.
+        static readonly unsafe float* mist = (float*)System.Runtime.InteropServices.GCHandle.Alloc(cloud, System.Runtime.InteropServices.GCHandleType.Pinned).AddrOfPinnedObject();
+        static unsafe float Fog(float x, float y)
         {
-            x *= Tile; y *= Tile; int ix = Floor(x), iy = Floor(y); float u = x - ix, v = y - iy; ix &= Tile - 1; iy &= Tile - 1; int jx = ix + 1 & Tile - 1, r = iy * Tile, s = (iy + 1 & Tile - 1) * Tile;
-            float a = cloud[r + ix], b = cloud[r + jx], c = cloud[s + ix], d = cloud[s + jx]; return a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;
+            x *= Tile; y *= Tile; int ix = Floor(x), iy = Floor(y); float u = x - ix, v = y - iy; ix &= Tile - 1; int jx = ix + 1 & Tile - 1; float* r = mist + (iy & Tile - 1) * Tile, s = mist + (iy + 1 & Tile - 1) * Tile;
+            float a = r[ix], c = s[ix]; a += (r[jx] - a) * u; c += (s[jx] - c) * u; return a + (c - a) * v;
         }
         static float Star(float x, float y, float many, float share)
         {

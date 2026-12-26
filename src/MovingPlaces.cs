@@ -12,6 +12,17 @@ namespace Deskside
         static float Mix1(float a, float b, float k) { return a + (b - a) * k; }
         static float Cos(float x) { return Sin(x + 1.5707963f); }
 
+        // What only depends on how far across a spot is, worked out once for each picture: a few numbers for every column, from a little left of the picture to a little right of it.
+        const int Columns = 1080; const float Beside = 0.12f, PerColumn = Columns / (Wide + 2 * Beside);
+        static Func<float, float[]> Across(int many, Func<int, float, float, float> make) { return Once(t => { var all = new float[(Columns + 2) * many]; for (int n = 0, k = 0; n < Columns + 2; n++) for (int i = 0; i < many; i++) all[k++] = make(i, n / PerColumn - Beside, t); return all; }); }
+        static int Column(float x, out float part) { x = (x + Beside) * PerColumn; x = x < 0 ? 0 : x > Columns ? Columns : x; int n = (int)x; part = x - n; return n; }
+        static float Between(float[] all, int at, int many, float part) { float a = all[at]; return a + (all[at + many] - a) * part; }
+        // The angle of a line, off by less than 0.0004.
+        static float Angle(float y, float x)
+        {
+            float ax = Abs(x), ay = Abs(y); bool steep = ay > ax; float q = steep ? ax / ay : ax == 0 ? 0 : ay / ax, z = q * q, a = ((-0.046496475f * z + 0.15931422f) * z - 0.32762276f) * z * q + q; if (steep) a = 1.5707963f - a; if (x < 0) a = 3.1415927f - a; return y < 0 ? -a : a;
+        }
+
         // ---- colours and light
 
         static Shade Flow(int a, int b, int c, int d, int shine)
@@ -28,10 +39,12 @@ namespace Deskside
         static Shade LightLines(int one, int two)
         {
             V a = new V(one), b = new V(two); const int many = 22; var table = Once(t => { var all = new float[many * 641]; for (int i = 0; i < many; i++) { float k = i / (many - 1f); for (int n = 0; n <= 640; n++) { float x = n * Wide / 640; all[n * many + i] = 0.55f + 0.17f * Sin(x * 1.7f + t * 0.21f + k * 1.5f) * (0.5f + k) + 0.09f * Sin(x * 3.6f - t * 0.17f + k * 2.6f) + (k - 0.5f) * 0.3f * Sin(x * 1.3f + t * 0.11f + 0.7f); } } return all; });
+            // Which lines come near each 48th of a column, a bit for each.
+            var close = Each(t => { var all = table(t); var bits = new int[640 * 48]; for (int n = 0; n < 640; n++) for (int i = 0; i < many; i++) { float at = all[n * many + i]; int low = Math.Min(47, Floor((at + 0.0452f) * 48)); for (int k = Math.Max(0, Floor((at - 0.0452f) * 48)); k <= low; k++) bits[n * 48 + k] |= 1 << i; } return bits; });
             return (x, y, t) =>
             {
-                var all = table(t); int n = (int)(x * 640 / Wide); if (n < 0) n = 0; else if (n > 639) n = 639; n *= many; float dx = x - 0.9f, dy = y - 0.55f; V c = new V(0x05070F) + Mix(b, a, y) * (0.13f * Exp(-(dx * dx + dy * dy * 3) * 1.3f)); float w1 = 0, w2 = 0;
-                for (int i = 0; i < many; i++) { float d = y - all[n + i]; if (d > 0.045f || d < -0.045f) continue; float slope = (all[n + many + i] - all[n + i]) * 360, e = d * d / (1 + slope * slope), g = 0.0000021f / (e + 0.0000026f) * (1 - Abs(d) / 0.045f); float k = i / (many - 1f); w1 += g * (1 - k); w2 += g * k; }
+                var all = table(t); int n = (int)(x * 640 / Wide); if (n < 0) n = 0; else if (n > 639) n = 639; int part = (int)(y * 48), here = close(t)[n * 48 + (part < 0 ? 0 : part > 47 ? 47 : part)]; n *= many; float dx = x - 0.9f, dy = y - 0.55f; V c = new V(0x05070F) + Mix(b, a, y) * (0.13f * Exp(-(dx * dx + dy * dy * 3) * 1.3f)); float w1 = 0, w2 = 0;
+                for (int i = 0; here != 0; i++, here >>= 1) { if ((here & 1) == 0) continue; float d = y - all[n + i]; if (d > 0.045f || d < -0.045f) continue; float slope = (all[n + many + i] - all[n + i]) * 360, e = d * d / (1 + slope * slope), g = 0.0000021f / (e + 0.0000026f) * (1 - Abs(d) / 0.045f); float k = i / (many - 1f); w1 += g * (1 - k); w2 += g * k; }
                 return c + a * (w1 * 0.55f) + b * (w2 * 0.55f) + new V(1, 1, 1) * (0.09f * (w1 + w2)) * Bell(dx * 1.1f);
             };
         }
@@ -55,18 +68,23 @@ namespace Deskside
             {
                 float s = t * 0.055f, u = x * 2.1f + 0.5f, v = y * 2.1f; for (int i = 1; i < 5; i++) { float k = i * 1.35f, m = 0.95f / i; float nu = u + m * Sin(k * v + s * (1 + 0.23f * i) + i * 1.7f); v += m * Sin(k * nu - s * (1.2f - 0.11f * i) + i * 2.9f); u = nu; }
                 float p = 0.5f + 0.5f * Sin(u * 1.1f + v * 0.7f), q = 0.5f + 0.5f * Sin(v * 1.3f - u * 0.5f + 1), r = 0.5f + 0.5f * Sin(u * 2.3f - v * 1.7f + s);
-                if (gold) { float shine = p * p * p, edge = Ease(0.62f, 0.98f, r) * Ease(0.15f, 0.8f, q); V c0 = Mix(w, a, q); c0 = Mix(c0, b, Ease(0.3f, 0.95f, p) * (0.25f + 0.75f * q)); return Mix(c0, c3, 0.8f * edge * shine + 0.35f * edge) + c3 * (0.4f * (float)Math.Pow(edge * p, 8)); }
+                if (gold) { float shine = p * p * p, edge = Ease(0.62f, 0.98f, r) * Ease(0.15f, 0.8f, q); V c0 = Mix(w, a, q); c0 = Mix(c0, b, Ease(0.3f, 0.95f, p) * (0.25f + 0.75f * q)); return Mix(c0, c3, 0.8f * edge * shine + 0.35f * edge) + c3 * (0.4f * Power8(edge * p)); }
                 float wisp = 0.86f + 0.28f * Fog(u * 0.13f, v * 0.13f); V c = Mix(w, a, Ease(0.3f, 0.85f, p) * wisp); c = Mix(c, b, Ease(0.45f, 1, q) * 0.85f * wisp); return Mix(c, c3, Ease(0.55f, 1, r) * (0.25f + 0.6f * p));
             };
         }
 
+        static float Power8(float x) { x *= x; x *= x; return x * x; }
+
         // Rings of light that come nearer.
         static Shade Tunnel()
         {
+            Func<int, V> paint = k => Mix(Mix(0x2AD4FF, 0x8A4BFF, 0.5f + 0.5f * Sin(k * 0.9f)), new V(0xFF3FA4), Ease(0.55f, 1, 0.5f + 0.5f * Sin(k * 0.53f + 1))); var tilt = Once(t => { float turn = 0.12f * Sin(t * 0.13f); return new[] { Cos(turn), Sin(turn) }; });
+            // The rings in sight, from the nearest on.
+            var tones = Each(t => { int from = Floor(t * 0.55f); var all = new V[64]; for (int k = 0; k < 64; k++) all[k] = paint(from + k); return all; });
             return (x, y, t) =>
             {
-                float dx = x - Wide / 2, dy = y - 0.5f, turn = 0.12f * Sin(t * 0.13f), ax = dx * Cos(turn) - dy * Sin(turn), ay = dy * Cos(turn) + dx * Sin(turn), r = Math.Max(Abs(ax) * 0.866f + Abs(ay) * 0.5f, Abs(ay)) + 0.0001f, z = 0.32f / r + t * 0.55f; int k = Floor(z); float f = z - k, near = Ease(0.015f, 0.55f, r);
-                float a = (float)Math.Atan2(ay, ax) / Tau * 6 + 0.5f, corner = Abs(Part(a) - 0.5f), beam = Exp(-Abs(f - 0.5f) * (26 - 12 * near)), rail = Exp(-(0.5f - corner) * 34); V tone = Mix(Mix(0x2AD4FF, 0x8A4BFF, 0.5f + 0.5f * Sin(k * 0.9f)), new V(0xFF3FA4), Ease(0.55f, 1, 0.5f + 0.5f * Sin(k * 0.53f + 1)));
+                float dx = x - Wide / 2, dy = y - 0.5f, cos = tilt(t)[0], sin = tilt(t)[1], ax = dx * cos - dy * sin, ay = dy * cos + dx * sin, r = Math.Max(Abs(ax) * 0.866f + Abs(ay) * 0.5f, Abs(ay)) + 0.0001f, z = 0.32f / r + t * 0.55f; int k = Floor(z); float f = z - k, near = Ease(0.015f, 0.55f, r);
+                float a = Angle(ay, ax) / Tau * 6 + 0.5f, corner = Abs(Part(a) - 0.5f), beam = Exp(-Abs(f - 0.5f) * (26 - 12 * near)), rail = Exp(-(0.5f - corner) * 34); int ring = k - Floor(t * 0.55f); V tone = ring >= 0 && ring < 64 ? tones(t)[ring] : paint(k);
                 V c = new V(0x04050D) + Mix(new V(0x0A1030), new V(0x1A0F38), f) * (near * 0.85f); float lit = Rnd(k, 3) > 0.25f ? 1 : 0.25f; return c + tone * (beam * near * 1.25f * lit) + new V(1, 1, 1) * (0.55f * Exp(-Abs(f - 0.5f) * 90) * near * lit) + new V(0.25, 0.5, 1) * (rail * near * 0.4f) + new V(0.4, 0.55, 1) * (0.7f * Exp(-r * 17));
             };
         }
@@ -146,14 +164,16 @@ namespace Deskside
 
         static Shade CodeRain()
         {
-            const float w = 0.0165f, h = 0.027f;
+            const float w = 0.0165f, h = 0.027f; const int most = 200;
+            // How far down each column's first sign is, and how long the column is.
+            var fall = Once(t => { var all = new float[most * 4]; for (int layer = 0; layer < 2; layer++) for (int i = 0; i < most; i++) { float pace = (2.4f + 5 * Rnd(i, 1, layer + 40)) * (0.6f + 0.5f * layer), rows = 1 / (h * (layer == 0 ? 0.62f : 1.1f)), len = rows * (0.35f + 0.6f * Rnd(i, 2, layer + 40)), loop = rows + len + 8; int k = (layer * most + i) * 2; all[k] = Part(t * pace / loop + Rnd(i, 3, layer + 40)) * loop; all[k + 1] = len; } return all; });
             return (x, y, t) =>
             {
-                V sum = new V(0x020806); for (int layer = 0; layer < 2; layer++)
+                V sum = new V(0x020806); var all = fall(t); for (int layer = 0; layer < 2; layer++)
                 {
-                    float k = layer == 0 ? 0.62f : 1.1f, gx = x / (w * k), gy = y / (h * k); int i = Floor(gx), j = Floor(gy); float pace = (2.4f + 5 * Rnd(i, 1, layer + 40)) * (0.6f + 0.5f * layer), rows = 1 / (h * k), len = rows * (0.35f + 0.6f * Rnd(i, 2, layer + 40)), loop = rows + len + 8, head = Part(t * pace / loop + Rnd(i, 3, layer + 40)) * loop, back = head - j; if (back < 0 || back > len) continue; back = Floor(back);
+                    float k = layer == 0 ? 0.62f : 1.1f, gx = x / (w * k), gy = y / (h * k); int i = Floor(gx), j = Floor(gy); int at = (layer * most + Math.Max(0, Math.Min(most - 1, i))) * 2; float len = all[at + 1], back = all[at] - j; if (back < 0 || back > len) continue; back = Floor(back);
                     // Signs made of a few strokes on a small grid, that now and then change.
-                    float u = (gx - i) * 6 - 0.5f, v = (gy - j) * 7 - 0.5f; int a = Floor(u), b = Floor(v), sign = (int)(Rnd(i, j, Floor(t * (0.3f + Rnd(i, j, 9)) + Rnd(i, j, 8))) * 4096); if (a < 0 || a > 4 || b < 0 || b > 5) continue; int side = a > 2 ? 4 - a : a; bool on = Rnd(side + b * 3, sign, 11) > 0.52f || a == 2 && (sign & 1) == 0; if (!on) continue; float px = Abs(u - a - 0.5f), py = Abs(v - b - 0.5f), ink = Ease(0.62f, 0.4f, Math.Max(px, py)), fade = 1 - back / len;
+                    float u = (gx - i) * 6 - 0.5f, v = (gy - j) * 7 - 0.5f; int a = Floor(u), b = Floor(v); if (a < 0 || a > 4 || b < 0 || b > 5) continue; int sign = (int)(Rnd(i, j, Floor(t * (0.3f + Rnd(i, j, 9)) + Rnd(i, j, 8))) * 4096); int side = a > 2 ? 4 - a : a; bool on = Rnd(side + b * 3, sign, 11) > 0.52f || a == 2 && (sign & 1) == 0; if (!on) continue; float px = Abs(u - a - 0.5f), py = Abs(v - b - 0.5f), ink = Ease(0.62f, 0.4f, Math.Max(px, py)), fade = 1 - back / len;
                     sum += (back < 1 ? new V(0.8, 1.1, 0.9) : Mix(new V(0.01, 0.3, 0.14), new V(0.12, 0.95, 0.42), fade)) * (ink * fade * (layer == 0 ? 0.34f : 1));
                 }
                 return sum + new V(0.01, 0.09, 0.045) * Exp(-(y - 0.5f) * (y - 0.5f) * 5);
@@ -163,10 +183,12 @@ namespace Deskside
         static Shade MusicBars()
         {
             const int many = 48; var bars = Once(t => { var all = new float[many]; for (int i = 0; i < many; i++) { float far = Abs(i - 23.5f) / 24, beat = 0.5f + 0.5f * Sin(t * 3.6f); all[i] = 0.035f + 0.4f * (1 - 0.6f * far) * (0.25f + 0.75f * Fog(i * 0.083f + 0.2f, t * 0.19f)) * (0.35f + 0.9f * Fog(i * 0.031f, 0.4f + t * 0.36f)) + 0.05f * beat * (1 - far); } return all; });
+            const float floor = 0.66f; var tones = new V[many]; for (int i = 0; i < many; i++) tones[i] = Mix(Mix(0x19D3FF, 0x7A5CFF, i / 24f), new V(0xFF4FA0), Ease(20, 47, i));
+            var wall = Bake(320, 180, (x, y, t) => { float dx = x - Wide / 2; return Mix(0x080A18, 0x1A0F33, Ease(0, floor, y)) + new V(0.35, 0.12, 0.6) * 0.45f * Exp(-dx * dx * 2.2f - (y - 0.5f) * (y - 0.5f) * 9); }); var ground = Bake(320, 180, (x, y, t) => { float dx = x - Wide / 2; return new V(0x06070F) + new V(0.2, 0.08, 0.35) * 0.4f * Exp(-(y - floor) * 7) * Exp(-dx * dx * 2); });
             return (x, y, t) =>
             {
-                const float floor = 0.66f; var all = bars(t); float dx = x - Wide / 2; V c = Mix(0x080A18, 0x1A0F33, Ease(0, floor, y)) + new V(0.35, 0.12, 0.6) * 0.45f * Exp(-dx * dx * 2.2f - (y - 0.5f) * (y - 0.5f) * 9); bool below = y > floor; float up = below ? (y - floor) * 1.25f : floor - y; if (below) c = new V(0x06070F) + new V(0.2, 0.08, 0.35) * 0.4f * Exp(-(y - floor) * 7) * Exp(-dx * dx * 2);
-                float g = (x - 0.05f) / ((Wide - 0.1f) / many); int i = Floor(g); if (i < 0 || i >= many) return c; float u = Abs(g - i - 0.5f), high = all[i]; V tone = Mix(Mix(0x19D3FF, 0x7A5CFF, i / 24f), new V(0xFF4FA0), Ease(20, 47, i)); float glow = Exp(-Math.Max(0, up - high) * 16) * 0.12f, part = Part(up / 0.0165f), body = u < 0.33f && up < high ? Ease(0.42f, 0.34f, Abs(part - 0.5f)) * (0.55f + 0.75f * up / 0.4f) : 0; float weak = below ? 0.32f * Exp(-(y - floor) * 5.5f) : 1;
+                var all = bars(t); bool below = y > floor; V c = below ? ground(x, y, 0) : wall(x, y, 0); float up = below ? (y - floor) * 1.25f : floor - y;
+                float g = (x - 0.05f) / ((Wide - 0.1f) / many); int i = Floor(g); if (i < 0 || i >= many) return c; float u = Abs(g - i - 0.5f), high = all[i]; V tone = tones[i]; float glow = Exp(-Math.Max(0, up - high) * 16) * 0.12f, part = Part(up / 0.0165f), body = u < 0.33f && up < high ? Ease(0.42f, 0.34f, Abs(part - 0.5f)) * (0.55f + 0.75f * up / 0.4f) : 0; float weak = below ? 0.32f * Exp(-(y - floor) * 5.5f) : 1;
                 return c + tone * ((body + glow) * weak) + new V(1, 1, 1) * (body > 0 && up > high - 0.02f ? 0.4f * weak * body : 0);
             };
         }
@@ -191,36 +213,56 @@ namespace Deskside
         static Shade Orbit()
         {
             // Mostly the round edge of the Earth at night turning to day, seen from a space station.
-            const float mx = 0.95f, my = 2.05f, r = 1.42f; var stars = Bake(960, 540, (x, y, t) => new V(0x02030A) + new V(0.9, 0.95, 1) * (Star(x, y, 34, 0.12f) * 0.8f + Star(x * 0.8f + y * 0.6f, y * 0.8f - x * 0.6f, 78, 0.2f) * 0.5f));
+            const float mx = 0.95f, my = 2.05f, r = 1.42f; Func<float, V> glow = side => Mix(new V(0.16, 0.34, 0.95), new V(0.45, 0.75, 1.1), side);
+            var space = Bake(960, 540, (x, y, t) =>
+            {
+                float dx = x - mx, dy = y - my, side = Ease(-0.75f, 0.95f, dx), rim = Math.Max(0, Root(dx * dx + dy * dy) - r); V stars = new V(0x02030A) + new V(0.9, 0.95, 1) * (Star(x, y, 34, 0.12f) * 0.8f + Star(x * 0.8f + y * 0.6f, y * 0.8f - x * 0.6f, 78, 0.2f) * 0.5f);
+                return stars + glow(side) * ((0.12f + 0.95f * side) * (Exp(-rim * 60) + 0.28f * Exp(-rim * 14))) + new V(1.3, 1.1, 0.85) * (Exp(-((x - 1.7f) * (x - 1.7f) + (y - 0.73f) * (y - 0.73f)) * 30) * 0.75f);
+            });
+            // Where on the globe each spot is.
+            var globe = Bake(960, 540, (x, y, t) => { float nx = (x - mx) / r, ny = (y - my) / r; return new V(Math.Atan2(nx, Math.Sqrt(Math.Max(0, 1 - nx * nx - ny * ny))), Math.Asin(Math.Max(-1, Math.Min(1, ny))) * 1.15, 0); });
             return (x, y, t) =>
             {
-                float dx = x - mx, dy = y - my, d = Root(dx * dx + dy * dy), side = Ease(-0.75f, 0.95f, dx), rim = d - r; V air = Mix(new V(0.16, 0.34, 0.95), new V(0.45, 0.75, 1.1), side); if (rim > 0) { V c0 = stars(x, y, 0); return c0 + air * ((0.12f + 0.95f * side) * (Exp(-rim * 60) + 0.28f * Exp(-rim * 14))) + new V(1.3, 1.1, 0.85) * (Exp(-((x - 1.7f) * (x - 1.7f) + (y - 0.73f) * (y - 0.73f)) * 30) * 0.75f); }
-                float nx = dx / r, ny = dy / r, nz = Root(Math.Max(0, 1 - nx * nx - ny * ny)), lon = (float)Math.Atan2(nx, nz), lat = (float)Math.Asin(ny) * 1.15f, u = lon * 0.42f + t * 0.0016f, v = lat * 0.62f; float land = Ease(0.5f, 0.55f, Fog(u + 0.1f, v) * 0.72f + Fog(u * 3.1f, v * 3.1f) * 0.28f), swirl = Fog(u * 1.3f + 0.4f, v * 1.3f + t * 0.0004f), clouds = Ease(0.44f, 0.78f, Fog(u * 2 + 0.24f * swirl + t * 0.0006f, v * 3 + 0.3f * swirl) * 0.7f + Fog(u * 6.3f, v * 7) * 0.3f);
-                V day = Mix(Mix(0x0A3A7A, 0x1767A8, Fog(u * 2, v * 2)), Mix(0x4C6A38, 0xB0945C, Fog(u * 4 + 0.2f, v * 4)), land); day = Mix(day, new V(1, 1, 1), clouds * 0.92f); float town = Ease(0.2f, 1, land) * Ease(0.45f, 0.75f, Fog(u * 3.1f + v * 2, v * 3.1f - u * 2)) * (0.12f + Ease(0.52f, 0.72f, Grain(u * 1.3f, v, 17))) * (1 - clouds * 0.8f); V night = new V(0x03060F) + new V(0.05, 0.08, 0.14) * clouds * 0.7f + new V(1.6, 1.02, 0.42) * town;
-                float light = Ease(-0.42f, 0.6f, dx + 0.1f * ny); V c = Mix(night, day * (0.35f + 0.85f * light), light); return c + new V(0.7, 0.3, 0.12) * (0.25f * Bell((light - 0.3f) * 5)) + air * ((0.1f + 0.85f * side) * Exp(rim * 15) * 0.8f);
+                float dx = x - mx, dy = y - my, d = Root(dx * dx + dy * dy), rim = d - r; if (rim > 0) return space(x, y, 0);
+                float side = Ease(-0.75f, 0.95f, dx), ny = dy / r; V air = glow(side), place = globe(x, y, 0); float u = place.R * 0.42f + t * 0.0016f, v = place.G * 0.62f; float land = Ease(0.5f, 0.55f, Fog(u + 0.1f, v) * 0.72f + Fog(u * 3.1f, v * 3.1f) * 0.28f), swirl = Fog(u * 1.3f + 0.4f, v * 1.3f + t * 0.0004f), clouds = Ease(0.44f, 0.78f, Fog(u * 2 + 0.24f * swirl + t * 0.0006f, v * 3 + 0.3f * swirl) * 0.7f + Fog(u * 6.3f, v * 7) * 0.3f), light = Ease(-0.42f, 0.6f, dx + 0.1f * ny);
+                V day = Mix(Mix(0x0A3A7A, 0x1767A8, Fog(u * 2, v * 2)), Mix(0x4C6A38, 0xB0945C, Fog(u * 4 + 0.2f, v * 4)), land); day = Mix(day, new V(1, 1, 1), clouds * 0.92f); float town = light >= 1 || land < 0.2f ? 0 : Ease(0.2f, 1, land) * Ease(0.45f, 0.75f, Fog(u * 3.1f + v * 2, v * 3.1f - u * 2)) * (0.12f + Ease(0.52f, 0.72f, Grain(u * 1.3f, v, 17))) * (1 - clouds * 0.8f); V night = new V(0x03060F) + new V(0.05, 0.08, 0.14) * clouds * 0.7f + new V(1.6, 1.02, 0.42) * town;
+                V c = Mix(night, day * (0.35f + 0.85f * light), light); return c + new V(0.7, 0.3, 0.12) * (0.25f * Bell((light - 0.3f) * 5)) + air * ((0.1f + 0.85f * side) * Exp(rim * 15) * 0.8f);
             };
         }
 
         static Shade Galaxy()
         {
+            Func<float, float, float> away = (x, y) => { float dx = x - 1.08f, dy = y - 0.46f, u = dx * 0.93f + dy * 0.37f, v = (-dx * 0.37f + dy * 0.93f) * 2.05f; return Root(u * u + v * v) + 0.0001f; };
+            // The arms as they are at the start, as a cosine and a sine so they can be turned, and everything that stays put.
+            var arms = Bake(960, 540, (x, y, t) => { float dx = x - 1.08f, dy = y - 0.46f, u = dx * 0.93f + dy * 0.37f, v = (-dx * 0.37f + dy * 0.93f) * 2.05f; double w = 2 * (Math.Atan2(v, u) + 3.9 * Math.Log(away(x, y) + 0.05)); return new V(Math.Cos(w), Math.Sin(w), 0); });
+            var still = Bake(960, 540, (x, y, t) => { float r = away(x, y); return new V(0x03040B) + new V(0.05, 0.04, 0.12) * Fog(x * 0.5f, y * 0.5f) + new V(1.3, 1.08, 0.82) * (0.95f * Exp(-r * 17) + 0.3f * Exp(-r * 6)) + new V(0.85, 0.92, 1) * (Star(x * 0.8f + y * 0.6f, y * 0.8f - x * 0.6f, 74, 0.25f) * 0.45f * Ease(0.12f, 0.5f, r)); });
+            var turned = Once(t => { float a = t * 0.035f; return new[] { Cos(a), Sin(a), Cos(2 * a), Sin(2 * a) }; });
             return (x, y, t) =>
             {
-                float dx = x - 1.08f, dy = y - 0.46f, u = dx * 0.93f + dy * 0.37f, v = (-dx * 0.37f + dy * 0.93f) * 2.05f, r = Root(u * u + v * v) + 0.0001f, a = (float)Math.Atan2(v, u), turn = a - t * 0.035f, w = turn + 3.9f * (float)Math.Log(r + 0.05f), arm = 0.5f + 0.5f * Cos(w * 2), px = Cos(turn) * r, py = Sin(turn) * r, fog = Fog(px * 0.8f + 0.5f, py * 0.8f + 0.5f), fine = Fog(px * 2.9f, py * 2.9f), fall = Exp(-r * 3.3f) * Ease(0.95f, 0.45f, r);
-                float body = fall * (0.18f + 1.5f * arm * arm * (0.35f + 0.9f * fog)), dust = Ease(0.45f, 0.8f, fine) * arm * Ease(0.05f, 0.2f, r); V tone = Mix(new V(1.1, 0.82, 0.58), new V(0.42, 0.55, 1.15), Ease(0.03f, 0.42f, r)); V c = new V(0x03040B) + new V(0.05, 0.04, 0.12) * Fog(x * 0.5f, y * 0.5f) + tone * (body * 1.35f * (1 - 0.55f * dust)) + new V(1, 0.3, 0.45) * (0.75f * fall * arm * Ease(0.62f, 0.85f, fine)) + new V(1.3, 1.08, 0.82) * (0.95f * Exp(-r * 17) + 0.3f * Exp(-r * 6));
-                return c + new V(0.85, 0.92, 1) * (Star(px + 3, py + 3, 62, 0.4f) * Exp(-r * 2.2f) * 1.1f + (Star(x, y, 31, 0.22f) * (0.55f + 0.25f * Sin(t * 1.3f + x * 50)) + Star(x * 0.8f + y * 0.6f, y * 0.8f - x * 0.6f, 74, 0.25f) * 0.45f) * Ease(0.12f, 0.5f, r));
+                var turn = turned(t); V at = arms(x, y, 0); float dx = x - 1.08f, dy = y - 0.46f, u = dx * 0.93f + dy * 0.37f, v = (-dx * 0.37f + dy * 0.93f) * 2.05f, r = Root(u * u + v * v) + 0.0001f, arm = 0.5f + 0.5f * (at.R * turn[2] + at.G * turn[3]), px = u * turn[0] + v * turn[1], py = v * turn[0] - u * turn[1];
+                V c = still(x, y, 0); if (r < 0.95f)
+                {
+                    float fog = Fog(px * 0.8f + 0.5f, py * 0.8f + 0.5f), fine = Fog(px * 2.9f, py * 2.9f), fall = Exp(-r * 3.3f) * Ease(0.95f, 0.45f, r), body = fall * (0.18f + 1.5f * arm * arm * (0.35f + 0.9f * fog)), dust = Ease(0.45f, 0.8f, fine) * arm * Ease(0.05f, 0.2f, r);
+                    c += Mix(new V(1.1, 0.82, 0.58), new V(0.42, 0.55, 1.15), Ease(0.03f, 0.42f, r)) * (body * 1.35f * (1 - 0.55f * dust)) + new V(1, 0.3, 0.45) * (0.75f * fall * arm * Ease(0.62f, 0.85f, fine));
+                }
+                float near = Star(px + 3, py + 3, 62, 0.4f), far = Star(x, y, 31, 0.22f); if (near > 0) near *= Exp(-r * 2.2f) * 1.1f; if (far > 0) near += far * (0.55f + 0.25f * Sin(t * 1.3f + x * 50)) * Ease(0.12f, 0.5f, r); return c + new V(0.85, 0.92, 1) * near;
             };
         }
 
         static Shade BlackHole()
         {
+            const float hole = 0.105f; var sky = Bake(1280, 720, (x, y, t) =>
+            {
+                float dx = x - 1.38f, dy = y - 0.33f, u = dx * 0.978f + dy * 0.208f, v = -dx * 0.208f + dy * 0.978f, d = Root(u * u + v * v) + 0.0001f, pull = hole * hole * 1.6f / (d * d + 0.004f), sx = x + dx * pull, sy = y + dy * pull;
+                return new V(0x020308) + new V(0.05, 0.03, 0.09) * Fog(sx * 0.4f, sy * 0.4f) + new V(0.85, 0.9, 1) * ((Star(sx, sy, 33, 0.13f) * 0.8f + Star(sx * 0.8f + sy * 0.6f, sy * 0.8f - sx * 0.6f, 80, 0.2f) * 0.5f) * Ease(hole, hole * 1.8f, d));
+            });
             return (x, y, t) =>
             {
-                float dx = x - 1.38f, dy = y - 0.33f, u = dx * 0.978f + dy * 0.208f, v = -dx * 0.208f + dy * 0.978f, d = Root(u * u + v * v) + 0.0001f; const float hole = 0.105f; float pull = hole * hole * 1.6f / (d * d + 0.004f), sx = x + dx * pull, sy = y + dy * pull;
-                V c = new V(0x020308) + new V(0.05, 0.03, 0.09) * Fog(sx * 0.4f, sy * 0.4f) + new V(0.85, 0.9, 1) * ((Star(sx, sy, 33, 0.13f) * 0.8f + Star(sx * 0.8f + sy * 0.6f, sy * 0.8f - sx * 0.6f, 80, 0.2f) * 0.5f) * Ease(hole, hole * 1.8f, d));
+                float dx = x - 1.38f, dy = y - 0.33f, u = dx * 0.978f + dy * 0.208f, v = -dx * 0.208f + dy * 0.978f, d = Root(u * u + v * v) + 0.0001f; V c = sky(x, y, 0);
                 // The inside turns faster than the outside. Two takes fade into each other, or it would wind up ever tighter.
                 Func<float, float, float> ring = (r, a) => { if (r < 0.15f || r > 0.62f) return 0; float pace = 0.0175f / (r * (float)Math.Sqrt(r)), streak = Fog(r * 3.4f, 0.4f + 0.02f * Sin(a * 2 + t * 0.2f)) * 0.55f; for (int n = 0; n < 2; n++) { float go = Part(t / 48 + n * 0.5f), s = a - (go - 0.5f) * 48 * pace; streak += Fog(r * 1.4f + 0.1f * Sin(s) + n * 0.4f, 0.7f + 0.13f * Cos(s)) * 0.75f * (1 - Abs(go * 2 - 1)); } return Ease(0.15f, 0.19f, r) * Exp(-(r - 0.17f) * 5.2f) * Ease(0.62f, 0.42f, r) * (0.15f + 1.45f * streak * streak); };
                 // The far side of the disc, bent up over the hole, then the hole, then the near side.
-                float over = d - hole, bend = Ease(0.115f, 0.0f, over) * Ease(-0.004f, 0.012f, over), halo = bend * (0.45f + 0.55f * Ease(0.03f, -0.1f, v)) * (0.55f + 0.7f * Fog(d * 6, 0.3f + 0.05f * Sin((float)Math.Atan2(v, u) - t * 0.2f))); float flat = v / 0.13f, rr = Root(u * u + flat * flat), ang = (float)Math.Atan2(flat, u), disc = ring(rr, ang), side = 1 - 0.55f * u / (Abs(u) + 0.12f);
+                float over = d - hole, bend = Ease(0.115f, 0.0f, over) * Ease(-0.004f, 0.012f, over), halo = bend == 0 ? 0 : bend * (0.45f + 0.55f * Ease(0.03f, -0.1f, v)) * (0.55f + 0.7f * Fog(d * 6, 0.3f + 0.05f * Sin(Angle(v, u) - t * 0.2f))); float flat = v / 0.13f, rr = Root(u * u + flat * flat), disc = rr < 0.15f || rr > 0.62f ? 0 : ring(rr, Angle(flat, u)), side = 1 - 0.55f * u / (Abs(u) + 0.12f);
                 V hot = new V(1.5, 0.78, 0.3), white = new V(1.4, 1.25, 1.05); c += Mix(hot, white, halo) * (halo * 1.15f * side); c += white * (0.85f * Bell(over * 210)); if (d < hole && !(v > 0)) c = new V(); else if (d < hole) c = c * Ease(hole - 0.004f, hole, d);
                 if (v > 0 || d > hole) c += Mix(new V(1.2, 0.4, 0.12), white, Ease(0.12f, 0.75f, disc)) * (disc * 1.5f * side); return c + hot * (0.12f * Exp(-Abs(v) * 13) * Exp(-u * u * 4.5f));
             };
@@ -230,10 +272,15 @@ namespace Deskside
         {
             const float px = 1.1f, py = 0.3f; var ground = Bake(960, 540, (x, y, t) => { for (int i = 1; i >= 0; i--) { float top = 0.8f + 0.09f * i - (Ridge(x, 0.33f + i * 0.4f, 0.35f) - 0.5f) * 0.22f; if (y > top) return Mix(0x0A1220, 0x04060B, i) + new V(0.03, 0.06, 0.1) * Exp(-(y - top) * 40); } return new V(-1, 0, 0); });
             var pine = Bake(960, 540, (x, y, t) => new V(Pines(x, y, 0.99f, 0.3f, 77) * Ease(0.62f, 0.5f, x) + Pines(x, y, 1.0f, 0.2f, 78) * Ease(1.35f, 1.5f, x), 0, 0));
+            // The stars, two to a ring: where they start, how long their trails are and their colour. No length means no star.
+            var start = new float[1024]; var length = new float[1024]; var colour = new V[1024]; for (int layer = 0; layer < 2; layer++) for (int s = 0; s < 2; s++) for (int k = 0; k < 256; k++)
+            {
+                int n = (layer * 2 + s) * 256 + k; start[n] = Rnd(k, layer, 200 + s); length[n] = Rnd(k, layer, 204 + s) > 0.72f ? 0 : 0.07f + 0.17f * Rnd(k, layer, 202 + s); colour[n] = Mix(Mix(0x9DC3FF, 0xFFFFFF, Rnd(k, layer, 206 + s)), new V(0xFFCF9A), Rnd(k, layer, 208 + s) > 0.78f ? 0.8f : 0) * (0.4f + 0.6f * Rnd(k, layer, 210 + s));
+            }
             return (x, y, t) =>
             {
-                float tree = pine(x, y, 0).R; V land = ground(x, y, 0); V dark = new V(0x03050A); if (land.R >= 0) return Mix(land, dark, tree); float dx = x - px, dy = y - py, r = Root(dx * dx + dy * dy), a = (float)Math.Atan2(dy, dx) / Tau; V c = Mix(0x060B22, 0x1D3F6A, Ease(0, 0.9f, y)) + new V(0.35, 0.22, 0.2) * Exp(-(0.92f - y) * 6) * 0.6f;
-                for (int layer = 0; layer < 2; layer++) { float rows = 115 + layer * 62, q = r * rows; int k = Floor(q); float f = q - k - 0.5f; for (int s = 0; s < 2; s++) { float turn = Part(a - t * 0.0022f + Rnd(k, layer, 200 + s)), len = 0.07f + 0.17f * Rnd(k, layer, 202 + s); if (turn > len || Rnd(k, layer, 204 + s) > 0.72f) continue; float along = turn / len; c += Mix(Mix(0x9DC3FF, 0xFFFFFF, Rnd(k, layer, 206 + s)), new V(0xFFCF9A), Rnd(k, layer, 208 + s) > 0.78f ? 0.8f : 0) * (Ease(0.42f, 0.1f, Abs(f)) * Ease(0, 0.05f, along) * (0.12f + 0.75f * along * along) * (0.4f + 0.6f * Rnd(k, layer, 210 + s))); } }
+                float tree = pine(x, y, 0).R; V land = ground(x, y, 0); V dark = new V(0x03050A); if (land.R >= 0) return Mix(land, dark, tree); float dx = x - px, dy = y - py, r = Root(dx * dx + dy * dy), a = Angle(dy, dx) / Tau; V c = Mix(0x060B22, 0x1D3F6A, Ease(0, 0.9f, y)) + new V(0.35, 0.22, 0.2) * Exp(-(0.92f - y) * 6) * 0.6f;
+                for (int layer = 0; layer < 2; layer++) { float rows = 115 + layer * 62, q = r * rows; int k = Floor(q); float f = Abs(q - k - 0.5f); if (f > 0.42f || k > 255) continue; for (int s = 0; s < 2; s++) { int n = (layer * 2 + s) * 256 + k; float turn = Part(a - t * 0.0022f + start[n]), len = length[n]; if (turn > len || len == 0) continue; float along = turn / len; c += colour[n] * (Ease(0.42f, 0.1f, f) * Ease(0, 0.05f, along) * (0.12f + 0.75f * along * along)); } }
                 return Mix(c, dark, tree);
             };
         }
@@ -254,11 +301,16 @@ namespace Deskside
         // Waves running up a beach, seen from above.
         static Shade Shoreline()
         {
+            var beach = Bake(960, 540, (x, y, t) =>
+            {
+                float u = x * 0.94f + y * 0.34f, v = y * 0.94f - x * 0.34f, at = u + 0.035f * Sin(v * 4.2f + 0.7f) + (Fog(v * 0.6f, 0.3f) - 0.5f) * 0.16f, wetline = 1.02f + 0.012f * Sin(v * 6); V sand = Mix(0xE3C896, 0xF6E6C4, 0.5f * Fog(x * 0.9f, y * 0.9f) + 0.5f * Grain(x, y, 8)) * (0.94f + 0.08f * Fog(u * 1.4f, v * 0.5f));
+                return Mix(sand, sand * new V(0.72, 0.68, 0.62), Ease(wetline + 0.02f, wetline - 0.03f, at));
+            });
             return (x, y, t) =>
             {
-                float u = x * 0.94f + y * 0.34f, v = y * 0.94f - x * 0.34f, wob = 0.035f * Sin(v * 4.2f + 0.7f) + (Fog(v * 0.6f, 0.3f) - 0.5f) * 0.16f, at = u + wob, breath = 0.055f * Sin(t * 0.42f) + 0.018f * Sin(t * 0.73f + v * 3), shore = 0.92f + breath, d = at - shore, wetline = 1.02f + 0.012f * Sin(v * 6);
-                V sand = Mix(0xE3C896, 0xF6E6C4, 0.5f * Fog(x * 0.9f, y * 0.9f) + 0.5f * Grain(x, y, 8)); sand *= 0.94f + 0.08f * Fog(u * 1.4f, v * 0.5f); sand = Mix(sand, sand * new V(0.72, 0.68, 0.62), Ease(wetline + 0.02f, wetline - 0.03f, at)); if (d > 0.014f) return sand * (1 - 0.18f * Exp(-(d - 0.014f) * 70));
-                float s = t * 0.01f, warp = Fog(x * 0.8f + s, y * 0.8f - s), net = Abs(Fog(x * 1.7f + warp * 0.35f + s, y * 1.7f - s * 0.8f) - 0.5f), net2 = Abs(Fog(x * 2.1f - s, y * 2.1f + warp * 0.35f + 0.4f) - 0.5f), light = Exp(-Math.Min(net, net2) * 34), deep = Ease(0, 0.75f, -d); V sea = Mix(Mix(0xBDEBDD, 0x35C1C9, Ease(0, 0.3f, deep)), new V(0x0B6FA6), Ease(0.25f, 1, deep)); sea += new V(0.22, 0.3, 0.28) * (light * (1 - 0.65f * deep)) + new V(0.02, 0.05, 0.05) * (warp - 0.5f) * 3; sea = Mix(sea, sand * new V(0.85, 0.95, 0.92), 0.55f * Ease(-0.13f, 0, d));
+                float u = x * 0.94f + y * 0.34f, v = y * 0.94f - x * 0.34f, wob = 0.035f * Sin(v * 4.2f + 0.7f) + (Fog(v * 0.6f, 0.3f) - 0.5f) * 0.16f, at = u + wob, breath = 0.055f * Sin(t * 0.42f) + 0.018f * Sin(t * 0.73f + v * 3), d = at - 0.92f - breath;
+                if (d > 0.014f) return beach(x, y, 0) * (1 - 0.18f * Exp(-(d - 0.014f) * 70));
+                float s = t * 0.01f, warp = Fog(x * 0.8f + s, y * 0.8f - s), net = Abs(Fog(x * 1.7f + warp * 0.35f + s, y * 1.7f - s * 0.8f) - 0.5f), net2 = Abs(Fog(x * 2.1f - s, y * 2.1f + warp * 0.35f + 0.4f) - 0.5f), light = Exp(-Math.Min(net, net2) * 34), deep = Ease(0, 0.75f, -d); V sea = Mix(Mix(0xBDEBDD, 0x35C1C9, Ease(0, 0.3f, deep)), new V(0x0B6FA6), Ease(0.25f, 1, deep)); sea += new V(0.22, 0.3, 0.28) * (light * (1 - 0.65f * deep)) + new V(0.02, 0.05, 0.05) * (warp - 0.5f) * 3; if (d > -0.13f) sea = Mix(sea, beach(x, y, 0) * new V(0.85, 0.95, 0.92), 0.55f * Ease(-0.13f, 0, d));
                 // Foam at the edge, and lines of it coming in behind.
                 float lace = Ease(0.075f, 0.012f, Math.Min(Abs(Fog(x * 3.1f + warp * 0.5f, y * 3.1f + s) - 0.5f), Abs(Fog(x * 3.7f - s, y * 3.7f + warp * 0.5f + 0.2f) - 0.5f))), foam = Ease(0.022f, 0, Abs(d + 0.004f + (Fog(x * 3, y * 3) - 0.5f) * 0.018f)); for (int i = 0; i < 3; i++) { float go = Part(t * 0.052f + i / 3f), where = -0.62f + 0.62f * go, e = d - where + (Fog(v * 0.9f + i * 0.3f, 0.6f) - 0.5f) * 0.09f, strong = Ease(0, 0.35f, go) * Ease(1, 0.85f, go); if (e > 0.012f || e < -0.2f) continue; foam = Math.Max(foam, strong * (Ease(0.012f, 0, e) * Ease(-0.022f, -0.004f, e) + 0.75f * lace * Ease(-0.2f, -0.01f, e) * go)); }
                 foam = Math.Max(foam, 0.8f * lace * Ease(-0.13f, -0.01f, d)); return Mix(sea, new V(0.99, 1, 1), Math.Min(1, foam)) * (d > 0 ? 1 - 0.4f * Ease(0, 0.014f, d) * (1 - foam) : 1);
@@ -340,15 +392,15 @@ namespace Deskside
 
         static Shade GoldenField()
         {
-            const float line = 0.5f;
+            const float line = 0.5f; var gusts = Across(3, (layer, x, t) => (Fog(x * 0.3f - t * 0.035f, 0.2f + layer * 0.2f + t * 0.008f) - 0.35f) * 0.33f + 0.012f * Sin(t * 1.7f + x * 9 + layer));
             return (x, y, t) =>
             {
-                float sx = x - 0.5f, sy = y - 0.4f, d = Root(sx * sx + sy * sy); V c = Mix(Mix(0x6C86B4, 0xFBC98A, Ease(0, 0.45f, y)), new V(0xFFEDB8), Exp(-d * 4)); c = Mix(c, Mix(0xD99A8A, 0xFFE0B0, Ease(0.05f, 0.45f, y)), 0.6f * Ease(0.5f, 0.78f, Fog(x * 0.3f + t * 0.0015f, y * 1.8f + 0.3f))) + new V(1, 0.85, 0.5) * Ease(0.05f, 0.044f, d); float hill = line - 0.05f * Ridge(x, 0.7f, 0.4f) - 0.012f * Fog(x * 5, 0.2f) * Ease(0.4f, 0.7f, Fog(x * 0.9f, 0.5f)); if (y > hill) c = Mix(0xA98A78, 0x75654F, Ease(hill, line, y));
+                float sx = x - 0.5f, sy = y - 0.4f, d = Root(sx * sx + sy * sy); V c = new V(); if (y <= line - 0.006f) { c = Mix(Mix(0x6C86B4, 0xFBC98A, Ease(0, 0.45f, y)), new V(0xFFEDB8), Exp(-d * 4)); c = Mix(c, Mix(0xD99A8A, 0xFFE0B0, Ease(0.05f, 0.45f, y)), 0.6f * Ease(0.5f, 0.78f, Fog(x * 0.3f + t * 0.0015f, y * 1.8f + 0.3f))) + new V(1, 0.85, 0.5) * Ease(0.05f, 0.044f, d); } float hill = y < 0.43f || y > line - 0.006f ? 1 : line - 0.05f * Ridge(x, 0.7f, 0.4f) - 0.012f * Fog(x * 5, 0.2f) * Ease(0.4f, 0.7f, Fog(x * 0.9f, 0.5f)); if (y > hill) c = Mix(0xA98A78, 0x75654F, Ease(hill, line, y));
                 if (y > line - 0.006f) { float z = 0.1f / (y - line + 0.02f), gust = Fog((x - 0.9f) * z * 0.32f - t * 0.035f, z * 0.7f + t * 0.008f), fine = Grain(x + 0.01f * gust, y * 0.6f, 9); V wheat = Mix(0x9A6A2C, 0xF3C763, 0.18f + 0.75f * gust + 0.4f * (fine - 0.5f)); c = Mix(wheat, new V(0xFFDDA0), 0.6f * Exp(-(y - line) * 9)); }
                 // Ears of wheat in front, bending with the wind.
-                for (int layer = 0; layer < 3; layer++)
+                float part; int column = Column(x, out part) * 3; var bend = gusts(t); for (int layer = 0; layer < 3; layer++)
                 {
-                    float gap = 0.017f + 0.008f * layer, foot = 1.12f, reach = 0.36f + 0.09f * layer, up = foot - y; if (up > reach * 1.15f) continue; float wind = (Fog(x * 0.3f - t * 0.035f, 0.2f + layer * 0.2f + t * 0.008f) - 0.35f) * 0.33f + 0.012f * Sin(t * 1.7f + x * 9 + layer); float px = x - wind * up * up * 2.3f; int k0 = Floor(px / gap);
+                    float gap = 0.017f + 0.008f * layer, foot = 1.12f, reach = 0.36f + 0.09f * layer, up = foot - y; if (up > reach * 1.15f) continue; float wind = Between(bend, column + layer, 3, part); float px = x - wind * up * up * 2.3f; int k0 = Floor(px / gap);
                     for (int j = -1; j <= 1; j++) { int k = k0 + j; float tall = reach * (0.68f + 0.42f * Rnd(k, layer, 221)), q = up / tall; if (q > 1) continue; float mx = (k + 0.5f + 0.6f * (Rnd(k, layer, 222) - 0.5f)) * gap, dx = Abs(px - mx), ear = q - 0.74f, w = ear > 0 ? gap * 0.24f * Root(Math.Max(0, 1 - (ear - 0.13f) * (ear - 0.13f) / 0.017f)) * (0.78f + 0.3f * Abs(Sin(ear * 74))) : gap * 0.05f; if (dx > w + 0.0015f) { if (ear > 0 && dx < gap * 0.55f && Abs(Part(dx / gap * 5 - ear * 11) - 0.5f) < 0.07f) c = Mix(c, new V(0xF6D98C), 0.45f); continue; } V stem = Mix(Mix(0x8A6326, 0xE7B64E, q), new V(0xFFE9A8), ear > 0 ? 0.45f * Ease(w, 0, dx) : 0) * (0.62f + 0.16f * layer + 0.25f * Rnd(k, layer, 223)); c = Mix(c, stem, Ease(w + 0.0015f, w - 0.0005f, dx)); }
                 }
                 return c + new V(0.36, 0.2, 0.05) * Exp(-d * 2.6f) * 0.8f;
@@ -363,12 +415,14 @@ namespace Deskside
             {
                 float d = Box(x, y, 0.89f, 0.4f, 0.8f, 0.335f, 0.07f); if (d < 0) return new V(-1, 0, 0); V wall = Mix(0x8B8378, 0xC9C0B2, 0.55f + 0.2f * Fog(x, y)) * (0.75f + 0.25f * Ease(0.9f, 0, y)); if (d < 0.02f) return new V(0x2C2A2A) * (0.8f + 1.2f * Ease(0.02f, 0, d)); if (d < 0.034f) return wall * 1.12f; if (y > 0.83f) { V table = Wood(x, y, 0x5E3C22, 0x9B6A40); return y < 0.846f ? table * 1.35f : table * (0.85f + 0.2f * Exp(-(x - 0.9f) * (x - 0.9f) * 2)); } return wall * (1 - 0.25f * Exp(-(d - 0.034f) * 40));
             });
+            // How high each row of hills is.
+            var hills = Across(4, (i, x, t) => 0.41f + i * 0.055f - (Ridge(x + t * pace[i], 0.12f + i * 0.21f, 0.3f + 0.05f * i) - 0.5f) * (0.24f - i * 0.055f));
             return (x, y, t) =>
             {
-                V room = inside(x, y, 0); if (room.R >= 0) return room; V c = new V(); int from = -1; bool near0 = y > 0.64f; for (int i = 3; i >= 0 && from < 0 && !near0; i--) { float u = x + t * pace[i]; if (y - 0.413f - i * 0.055f + (Ridge(u, 0.12f + i * 0.21f, 0.3f + 0.05f * i) - 0.5f) * (0.24f - i * 0.055f) > 0) from = i; }
+                V room = inside(x, y, 0); if (room.R >= 0) return room; V c = new V(); int from = -1; bool near0 = y > 0.64f; float part; int column = Column(x, out part) * 4; var tops = hills(t); for (int i = 3; i >= 0 && from < 0 && !near0; i--) if (y - 0.003f > Between(tops, column + i, 4, part)) from = i;
                 // Only from the nearest hill that covers the rest.
                 if (from < 0 && !near0) { c = Mix(0x5F9BD2, 0xF6E3C6, Ease(0.05f, 0.46f, y)); c = Mix(c, new V(1, 0.99, 0.96), 0.8f * Ease(0.5f, 0.72f, Fog(x * 0.36f + t * 0.0025f, y * 1.4f))); }
-                for (int i = Math.Max(0, from); i < 4 && !near0 && y > 0.2f; i++) { float u = x + t * pace[i], near = i / 3f, top = 0.41f + i * 0.055f - (Ridge(u, 0.12f + i * 0.21f, 0.3f + 0.05f * i) - 0.5f) * (0.24f - i * 0.055f), depth = y - top; if (i > 0) { float gap = 0.035f + 0.02f * i; int k = Floor(u / gap); if (Rnd(k, i, 231) > 0.5f) { float mx = (k + 0.5f) * gap, foot = 0.41f + i * 0.055f - (Ridge(mx, 0.12f + i * 0.21f, 0.3f + 0.05f * i) - 0.5f) * (0.24f - i * 0.055f), tall = gap * (0.6f + 0.6f * Rnd(k, i, 232)), ex = (u - mx) / (gap * 0.42f), ey = (y - foot + tall * 0.45f) / (tall * 0.55f); float e = Root(ex * ex + ey * ey) + (Fog(u * 7, y * 7) - 0.5f) * 0.5f; c = Mix(c, Mix(Mix(new V(0x7C9C8C), new V(0x2C5A2C), near), new V(0xB9C46A), 0.3f * Ease(0.3f, -0.7f, ex + ey)), Ease(1, 0.88f, e)); } } if (depth < 0) continue; V land = Mix(Mix(new V(0x92ACBE), new V(0x6E9A3E), near), Mix(new V(0xB9C7C4), new V(0xD3C96A), near), Ease(0.35f, 0.65f, Fog(u * (0.5f + 0.2f * i), depth * 2 + i * 0.3f))); c = Mix(c, land * (0.93f + 0.14f * Fog(u * 3, y * 9)), Ease(0, 0.002f, depth)); }
+                for (int i = Math.Max(0, from); i < 4 && !near0 && y > 0.2f; i++) { float u = x + t * pace[i], near = i / 3f, depth = y - Between(tops, column + i, 4, part); if (i > 0) { float gap = 0.035f + 0.02f * i; int k = Floor(u / gap); if (Rnd(k, i, 231) > 0.5f) { float mx = (k + 0.5f) * gap, p2; int own = Column(mx - t * pace[i], out p2) * 4; float foot = Between(tops, own + i, 4, p2), tall = gap * (0.6f + 0.6f * Rnd(k, i, 232)), ex = (u - mx) / (gap * 0.42f), ey = (y - foot + tall * 0.45f) / (tall * 0.55f); float e = ex * ex + ey * ey; if (e < 1.5626f) { e = Root(e) + (Fog(u * 7, y * 7) - 0.5f) * 0.5f; c = Mix(c, Mix(Mix(new V(0x7C9C8C), new V(0x2C5A2C), near), new V(0xB9C46A), 0.3f * Ease(0.3f, -0.7f, ex + ey)), Ease(1, 0.88f, e)); } } } if (depth < 0) continue; V land = Mix(Mix(new V(0x92ACBE), new V(0x6E9A3E), near), Mix(new V(0xB9C7C4), new V(0xD3C96A), near), Ease(0.35f, 0.65f, Fog(u * (0.5f + 0.2f * i), depth * 2 + i * 0.3f))); c = Mix(c, land * (0.93f + 0.14f * Fog(u * 3, y * 9)), Ease(0, 0.002f, depth)); }
                 if (y > 0.64f) { float dy = y - 0.64f, u = x + t * (0.35f + dy * 6), streak = Fog(u * 0.5f, y * 9); c = Mix(Mix(0x5C8A34, 0x9DB64E, streak), new V(0x8A7B66), Ease(0.045f, 0.075f, dy)) * (0.85f + 0.3f * streak); }
                 // Poles and wires close by.
                 float go = Part((x + t * 0.95f) / 2.9f) * 2.9f, pole = Abs(go - 1.4f); c = Mix(c, new V(0x3B3A3C), Ease(0.016f, 0.006f, pole) * 0.88f); if (y > 0.12f && y < 0.14f && pole < 0.075f) c = Mix(c, new V(0x3B3A3C), 0.8f * Ease(0.075f, 0.06f, pole)); float sag = Part((x + t * 0.95f - 1.4f) / 2.9f); sag = sag * (1 - sag) * 4; for (int w = 0; w < 2; w++) c = Mix(c, new V(0x33343A), 0.6f * Ease(0.0024f, 0.0008f, Abs(y - 0.125f - w * 0.045f - 0.055f * sag)));
@@ -402,10 +456,15 @@ namespace Deskside
 
         static Shade Curtains()
         {
+            var window = Bake(960, 540, (x, y, t) =>
+            {
+                V outside = Mix(0x9CCBEE, 0xFDF6E4, Ease(0, 0.7f, y)); float green = Ease(0.42f, 0.62f, Fog(x * 0.5f, y * 0.6f) + 0.5f * (y - 0.62f)); outside = Mix(outside, Mix(0x5E9A55, 0xC8DE94, Fog(x * 0.9f + 0.2f, y * 0.9f)), green * 0.85f);
+                float fx = Math.Min(Abs(x - Wide / 2), Math.Min(Abs(x - 0.42f), Abs(x - Wide + 0.42f))), fy = Math.Min(Abs(y - 0.4f), Abs(y - 0.93f)); if (fx < 0.011f || fy < 0.011f) outside = new V(0xF2EEE8) * (0.8f + 0.12f * Ease(0, 0.011f, Math.Min(fx, fy))); if (y > 0.94f) outside = Mix(0xC9A077, 0xE9CBA2, Fog(x * 0.4f, y * 6));
+                return outside;
+            });
             return (x, y, t) =>
             {
-                float breeze = 0.5f + 0.5f * Sin(t * 0.31f) * Sin(t * 0.17f + 1), side = x < Wide / 2 ? -1 : 1, from = side < 0 ? x : Wide - x, open = 0.36f + 0.05f * Sin(y * 2.6f + t * 0.5f + side) * breeze * y + 0.13f * y * y * (0.4f + 0.6f * breeze); V outside = Mix(0x9CCBEE, 0xFDF6E4, Ease(0, 0.7f, y)); float green = Ease(0.42f, 0.62f, Fog(x * 0.5f, y * 0.6f) + 0.5f * (y - 0.62f)); outside = Mix(outside, Mix(0x5E9A55, 0xC8DE94, Fog(x * 0.9f + 0.2f, y * 0.9f)), green * 0.85f);
-                float fx = Math.Min(Abs(x - Wide / 2), Math.Min(Abs(x - 0.42f), Abs(x - Wide + 0.42f))), fy = Math.Min(Abs(y - 0.4f), Abs(y - 0.93f)); if (fx < 0.011f || fy < 0.011f) outside = new V(0xF2EEE8) * (0.8f + 0.12f * Ease(0, 0.011f, Math.Min(fx, fy))); if (y > 0.94f) outside = Mix(0xC9A077, 0xE9CBA2, Fog(x * 0.4f, y * 6));
+                float breeze = 0.5f + 0.5f * Sin(t * 0.31f) * Sin(t * 0.17f + 1), side = x < Wide / 2 ? -1 : 1, from = side < 0 ? x : Wide - x, open = 0.36f + 0.05f * Sin(y * 2.6f + t * 0.5f + side) * breeze * y + 0.13f * y * y * (0.4f + 0.6f * breeze); V outside = window(x, y, 0);
                 float u = from / open, wave = u * 7.2f + 0.7f * Sin(u * 5 + 1) + 0.5f * Sin(y * 2.2f - t * 0.6f + side) * breeze * y, fold = 0.5f + 0.5f * Sin(wave * 3.1f), thin = 0.5f + 0.5f * Sin(wave * 7.3f + y * 0.6f); if (u > 1.012f) return outside * (1 - 0.1f * Exp(-(from - open) * 18));
                 V cloth = Mix(0x9F917F, 0xFFF9EE, 0.06f + 0.72f * fold + 0.24f * thin); cloth = Mix(cloth, outside, 0.1f + 0.14f * fold) * (0.74f + 0.32f * u); return Mix(outside, cloth, Ease(1.012f, 0.995f, u) * 0.97f);
             };
@@ -415,9 +474,12 @@ namespace Deskside
         {
             var where = new[] { 0.16f, 0.74f, 0.1f, 0.36f, 0.79f, 0.075f, 0.55f, 0.72f, 0.055f, 1.2f, 0.73f, 0.06f, 1.42f, 0.8f, 0.085f, 1.64f, 0.75f, 0.1f }; int many = where.Length / 3; var dots = new List<Lamp>(); for (int i = 0; i < 40; i++) dots.Add(new Lamp { X = Rnd(i, 1, 251) * Wide, Y = 0.06f + 0.5f * Rnd(i, 2, 251), Size = 0.015f + 0.05f * Rnd(i, 3, 251), Bright = 0.09f + 0.16f * Rnd(i, 4, 251), Beat = 0.5f + 1.1f * Rnd(i, 5, 251), Colour = Mix(0xFF9A45, 0xFFD9A0, Rnd(i, 6, 251)) }); var near = Near(dots);
             var beats = Once(t => { var all = new float[many * 2]; for (int i = 0; i < many; i++) { all[i * 2] = 0.84f + 0.3f * (Fog(t * 0.35f + i * 0.13f, 0.2f + i * 0.17f) - 0.5f) + 0.1f * (Fog(t * 1.3f, i * 0.21f) - 0.5f); all[i * 2 + 1] = 0.5f * (Fog(t * 0.22f, 0.5f + i * 0.13f) - 0.5f); } return all; });
+            // The light of all of them together is so soft that a small picture of it will do.
+            const int gw = 160, gh = 90; var lit = Once(t => { var now = beats(t); var all = new float[(gw + 1) * (gh + 1)]; for (int j = 0; j <= gh; j++) for (int n = 0; n <= gw; n++) { float sum = 0; for (int i = 0; i < many; i++) { float dx = n * Wide / gw - where[i * 3], dy = j / (float)gh - where[i * 3 + 1] + where[i * 3 + 2] * 1.4f + 0.02f; sum += now[i * 2] * Exp(-(dx * dx + dy * dy) * 14); } all[j * (gw + 1) + n] = sum; } return all; });
+            const float table = 0.86f; var wood = Bake(960, 540, (x, y, t) => y > 0.85f ? Wood(x, y, 0x1E100A, 0x5A3420) : new V());
             return (x, y, t) =>
             {
-                var now = beats(t); float table = 0.86f; V c = Mix(0x120A0C, 0x2E1812, Ease(0, table, y)); if (y > table) c = Wood(x, y, 0x1E100A, 0x5A3420); V warm = new V(); for (int i = 0; i < many; i++) { float dx = x - where[i * 3], top = where[i * 3 + 1] - where[i * 3 + 2] * 1.4f - 0.02f, dy = y - top; warm += new V(1, 0.62, 0.3) * (now[i * 2] * Exp(-(dx * dx + dy * dy) * 14)); }
+                var now = beats(t); V c = Mix(0x120A0C, 0x2E1812, Ease(0, table, y)); if (y > table) c = wood(x, y, 0); var soft = lit(t); float su = Math.Max(0, Math.Min(gw - 0.001f, x * gw / Wide)), sv = Math.Max(0, Math.Min(gh - 0.001f, y * gh)); int si = (int)su, sj = (int)sv; su -= si; si += sj * (gw + 1); sv -= sj; float high = soft[si] + (soft[si + 1] - soft[si]) * su, low = soft[si + gw + 1] + (soft[si + gw + 2] - soft[si + gw + 1]) * su; V warm = new V(1, 0.62, 0.3) * (high + (low - high) * sv);
                 c = c * (new V(0.6, 0.55, 0.55) + warm * 2.1f) + warm * 0.085f; if (y < table) c += Lamps(near, x, y, t);
                 for (int i = 0; i < many; i++)
                 {
