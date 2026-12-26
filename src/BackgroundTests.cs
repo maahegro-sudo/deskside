@@ -1,5 +1,6 @@
 // Checks backgrounds with drawn pictures only, so no picture of anyone is needed. Nothing is added to the user's own.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -40,6 +41,11 @@ namespace Deskside
             check("background names are all different", delegate
             {
                 var all = Backdrops.Simple.Concat(Places.Still.Concat(Places.Moving).Select(p => p.Name)).ToList(); Must(all.Distinct().Count() == all.Count, "some are the same"); Must(all.All(n => Backdrops.Known(n) == n), "some aren't known"); return null;
+            });
+            check("every background is in one category, moving ones apart", delegate
+            {
+                var year = Places.Sets.SelectMany(s => s.Value).ToList(); var moving = new HashSet<string>(Places.Moving.Select(p => p.Name)); foreach (var p in Places.Still.Concat(Places.Moving)) Must(year.Count(n => n == p.Name) + (Occasions.Has(p.Name) ? 1 : 0) == 1, p.Name + " is in no category or in more than one");
+                foreach (var s in Places.Sets) foreach (string n in s.Value) { Must(Backdrops.Known(n) == n, n + " isn't known"); Must(moving.Contains(n) == s.Key.StartsWith("Animated"), n + " is in the wrong category"); } return null;
             });
             check("unknown and unsafe backgrounds are ignored", delegate
             {

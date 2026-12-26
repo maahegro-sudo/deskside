@@ -51,18 +51,41 @@ Made by Claude, prompted by Hegro.
 
 Hide your room and put something else behind you, without a green screen. Open the **Background** tab and turn on **Remove my background**. The outline follows your hair, hands and clothes closely, and the color of your room is taken out of soft edges. It shows in Discord, OBS and other apps too, and all of it happens on your PC.
 
+Deskside comes with 133 backgrounds: 6 simple ones, 95 for all year and 32 for seasons and holidays.
+
 - **Simple:** soft or strong blur, a green screen, black, white or slate
-- **Still:** window light, brick loft, library, wood and light, hex lights, city at night, mountain lake, misty forest, desert dunes, quiet beach, ringed planet, blue hour and peach
-- **Animated:** northern lights, rainy window, fireplace, snowy forest, above the clouds, sunset sea, under the sea, nebula, light speed, neon drive, blue silk, rose silk and lava lamp
+- **Colours:** blue hour, peach, lilac haze, sunrise, fresh mint, rose gold, midnight, graphite, a photo studio in grey, cream, navy or sage, and painted canvas
+- **Patterns:** hex lights, wood and light, paper hills, paper arches, triangles, white or black marble, terrazzo, linen, concrete and a leaf wall
+- **Rooms:** window light, library, brick loft, living room, bright office, wooden shelves, coffee shop, gallery, paper screens and neon studio
+- **Views:** mountain lake, misty forest, quiet beach, desert dunes, green hills, lavender field, snowy peaks, blue mountains, bamboo path, city at night, sunset skyline, rooftop evening, Milky Way, ringed planet and earthrise
+- **Animated colours:** blue and rose silk, sunset, ocean, pastel and dark flow, liquid gold, ink in water, light lines, golden and party bokeh, bubbles, paper waves and lava lamp
+- **Animated nature:** northern lights, snowy forest, above the clouds, blue sky, waterfall, sunset sea, moonlit sea, shoreline, golden field, fireflies, rain on a pond, under the sea and jellyfish
+- **Animated cosy:** fireplace, rainy window, candles, breezy curtains, train ride and night traffic
+- **Animated tech:** neon drive, light tunnel, dot wave, network, hex pulse, code rain and music bars
+- **Animated space:** light speed, spiral galaxy, black hole, Earth from orbit, nebula and star trails
 - **Seasons and holidays:** 32 more for [every occasion](#seasons-and-holidays), most of them moving
 - **My own:** add your pictures, GIFs and videos. Videos play without sound and repeat.
 
-![A person in front of the Library background, with the still backgrounds to pick from](docs/background.png)
+![A person in front of the Library background, with the rooms to pick from](docs/background.png)
 
 <details>
-<summary><b>See the animated backgrounds and blur</b></summary>
+<summary><b>See every still background</b></summary>
 
-![The northern lights behind a person, with the animated backgrounds to pick from](docs/background-animated.png)
+![Every still background with its name: colours, patterns, rooms and views](docs/backgrounds-still.jpg)
+
+</details>
+
+<details>
+<summary><b>See every animated background</b></summary>
+
+![Every animated background with its name: colours, nature, cosy, tech and space](docs/backgrounds-animated.jpg)
+
+</details>
+
+<details>
+<summary><b>See an animated background and blur in the app</b></summary>
+
+![The northern lights behind a person, with more animated nature to pick from](docs/background-animated.png)
 
 ![A blurred room behind a person](docs/background-blur.png)
 
@@ -455,7 +478,7 @@ The same tabs in a small window, with the picture always in view.
 
 | Preview | Backgrounds | Filters |
 | --- | --- | --- |
-| ![Compact mode with zoom and tracking](docs/compact.png) | ![Compact mode with the still backgrounds](docs/compact-background.png) | ![Compact mode with the filters](docs/compact-filters.png) |
+| ![Compact mode with zoom and tracking](docs/compact.png) | ![Compact mode with the backgrounds](docs/compact-background.png) | ![Compact mode with the filters](docs/compact-filters.png) |
 
 | Adjust | Effects | Hats and faces |
 | --- | --- | --- |

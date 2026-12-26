@@ -1501,8 +1501,7 @@ namespace Deskside
             {
                 var keys = all.ToList(); var some = new Tiles { Pictures = true, Margin = new Thickness(0, 2, -6, 8) }; counts.Add(Menu(card, some, "background", name, keys.Count, " backgrounds", delegate { return keys.Contains(now()) ? 1 : 0; })); foreach (string k in keys) some.Children.Add(tile(k, k, Occasions.Is(name) && moving.Contains(k))); return some;
             };
-            group("Simple", Backdrops.Simple); group("Still", Places.Still.Select(p => p.Name).Where(n => !Occasions.Has(n))); group("Animated", Places.Moving.Select(p => p.Name).Where(n => !Occasions.Has(n)));
-            foreach (var set in Occasions.Backgrounds) group(set.Key, set.Value);
+            group("Simple", Backdrops.Simple); foreach (var set in Places.Sets.Concat(Occasions.Backgrounds)) group(set.Key, set.Value);
 
             // The user's own. Files are copied, so the originals can go anywhere.
             var mine = new StackPanel { Margin = new Thickness(0, 2, 0, 8) }; var own = new Tiles { Pictures = true, Margin = new Thickness(0, 0, -6, 0) }; var tip = Text("Add pictures, GIFs or videos. They fill the picture and repeat by themselves.", "Quiet"); tip.Margin = new Thickness(0, 0, 0, 8);
@@ -1977,7 +1976,7 @@ namespace Deskside
         // Draws each page of this window (not the desktop) to PNG files, for checking the layout. The camera stays off.
         static List<string> Steps(MainWindow window)
         {
-            return window.DeskTabs.SelectMany(t => { var parts = t == "Background" ? new List<string> { "Simple", "Still", "Animated", "My own", "Halloween", "Christmas", "4th of July" } : window.Desk(t).ToList(); return parts.Count == 0 ? new[] { t } : parts.Select(p => t + "/" + p); }).ToList();
+            return window.DeskTabs.SelectMany(t => { var parts = t == "Background" ? new List<string> { "Simple", "Colours", "Patterns", "Rooms", "Views", "Animated colours", "Animated nature", "Animated cosy", "Animated tech", "Animated space", "My own", "Halloween", "Christmas", "4th of July" } : window.Desk(t).ToList(); return parts.Count == 0 ? new[] { t } : parts.Select(p => t + "/" + p); }).ToList();
         }
         static async Task Screens(Application app, MainWindow window, string folder)
         {
