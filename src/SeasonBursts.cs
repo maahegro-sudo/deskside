@@ -253,8 +253,8 @@ namespace Deskside
             {
                 double dy = line - y; for (int col = 0, i = line * w * 4; col < w; col++, i += 4)
                 {
-                    double dx = col - x, d = dx * c + dy * n; if (d <= 0 || d > len) continue; double off = (-dx * n + dy * c) * dir, q = d / len, wide = u * (0.16 + 0.42 * q), v = (off - Math.Sin(q * 9 - age * 7) * u * 0.3 * q) / wide + 3; if (v <= 0 || v >= 6) continue;
-                    int b = (int)v; double part = v - b, edge = Math.Min(1, Math.Min(v, 6 - v) * wide * 0.7), mix = Math.Max(0, 1 - Math.Min(part, 1 - part) * wide * 0.8) * 0.5, shine = 0.14 * Math.Sin(q * 30 - age * 14 + b), alpha = 0.86 * k * edge * Math.Min(1, (len - d) / (u * 0.8)); int near = part < 0.5 ? Math.Max(0, b - 1) : Math.Min(5, b + 1);
+                    double dx = col - x, d = dx * c + dy * n; if (d <= 0 || d > len) continue; double off = (-dx * n + dy * c) * dir, q = d / len, wide = u * (0.16 + 0.42 * q), v = (off - Quick.Sin(q * 9 - age * 7) * u * 0.3 * q) / wide + 3; if (v <= 0 || v >= 6) continue;
+                    int b = (int)v; double part = v - b, edge = Math.Min(1, Math.Min(v, 6 - v) * wide * 0.7), mix = Math.Max(0, 1 - Math.Min(part, 1 - part) * wide * 0.8) * 0.5, shine = 0.14 * Quick.Sin(q * 30 - age * 14 + b), alpha = 0.86 * k * edge * Math.Min(1, (len - d) / (u * 0.8)); int near = part < 0.5 ? Math.Max(0, b - 1) : Math.Min(5, b + 1);
                     for (int j = 0; j < 3; j++) { int sh = j * 8; double t = (bow[b] >> sh & 255) * (1 - mix) + (bow[near] >> sh & 255) * mix; t += (shine > 0 ? 255 - t : t) * shine; px[i + j] = (byte)(px[i + j] + (t - px[i + j]) * alpha); }
                 }
             });

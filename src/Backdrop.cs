@@ -229,6 +229,6 @@ namespace Deskside
         void Drop() { if (shown != null) shown.Dispose(); if (coming != null) coming.Dispose(); shown = coming = null; }
         // Lets go of a file, so it can be deleted.
         public void Release(int wait) { foreach (var each in new[] { shown, coming }) if (each != null) each.Close(wait); }
-        public void Dispose() { Drop(); if (cut != null) cut.Dispose(); cut = null; hold = null; told = null; toldCut = false; }
+        public void Dispose() { Drop(); if (cut != null) { cut.Dispose(); Models.Tidy(); } cut = null; hold = null; told = null; toldCut = false; }
     }
 }

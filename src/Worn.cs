@@ -87,22 +87,37 @@ namespace Deskside
             double left = least * hs, reachX = Math.Max(Math.Abs(left), Math.Abs(left + len)) + Math.Abs(slant) * (Math.Abs(v) * hs + high), top = midY - half - lift, bottom = midY + half + lift, x2 = 1e9, y2 = 1e9, x3 = -1e9, y3 = -1e9;
             foreach (double a in new[] { left - Math.Abs(slant) * (Math.Abs(v) * hs + high), left + len + Math.Abs(slant) * (Math.Abs(v) * hs + high) }) foreach (double b in new[] { top, bottom }) { double px0 = hx + a * c - b * q, py0 = hy + a * q + b * c; x2 = Math.Min(x2, px0); x3 = Math.Max(x3, px0); y2 = Math.Min(y2, py0); y3 = Math.Max(y3, py0); }
             int ax = Math.Max(0, (int)x2), bx = Math.Min(w - 1, (int)x3 + 1), ay = Math.Max(0, (int)y2), by = Math.Min(h - 1, (int)y3 + 1); if (ax > bx || ay > by) return; double solid = alpha * ha; if (solid <= 0) return;
-            Action<int> line = delegate(int y)
-            {
-                for (int x = ax, i = (y * w + ax) * 4; x <= bx; x++, i += 4)
-                {
-                    double dx = x + 0.5 - hx, dy = y + 0.5 - hy, X1 = dx * c + dy * q, Y1 = dy * c - dx * q; X1 += Y1 * slant; double at = X1 - left; int cell = (int)Math.Floor(at); if (cell < 0 || cell >= len || show[cell] <= 0) continue;
-                    double row = ((Y1 - down[cell] - midY) / cn + high / 2) * scale - 0.5; if (row < -1 || row >= s.H) continue;
-                    // Squeezed columns are averaged, so thin lines don't break up.
-                    double here = col[cell], next = cell + 1 < len && show[cell + 1] > 0 ? col[cell + 1] : here, wideStep = Math.Abs(next - here); int many = wideStep < 1.5 ? 1 : wideStep < 6 ? (int)Math.Ceiling(wideStep) : 1, a = 0, r = 0, g = 0, b = 0;
-                    if (wideStep < 6) here += (at - cell - 0.5) * (next - here);
-                    for (int m = 0; m < many; m++) Pick(s, here + (many == 1 ? 0 : (m + 0.5) / many * wideStep - wideStep / 2), row, ref a, ref r, ref g, ref b);
-                    if (many > 1) { a /= many; r /= many; g /= many; b /= many; } if (a < 128) continue;
-                    int k = (int)(solid * show[cell] * 256), keep = 65536 - (a >> 8) * k;
-                    px[i] = Top((px[i] * keep >> 16) + ((b >> 8) * k >> 8)); px[i + 1] = Top((px[i + 1] * keep >> 16) + ((g >> 8) * k >> 8)); px[i + 2] = Top((px[i + 2] * keep >> 16) + ((r >> 8) * k >> 8));
-                }
-            };
+            // Each column's place in the drawing and how solid it is are the same for the whole height.
+            var into = px; int width = w; double cx = hx, cy = hy, tall = cn; var from = s.Px; int sw = s.W, sh = s.H; if (bendSolid.Length < len) bendSolid = new int[len]; var solids = bendSolid; for (int i = 0; i < len; i++) solids[i] = show[i] > 0 ? (int)(solid * show[i] * 256) : -1;
+            Action<int> line = delegate(int y) { BendRow(into, y * width, ax, bx, y + 0.5 - cy, cx, c, q, slant, left, len, solids, down, col, midY, tall, high / 2, scale, from, sw, sh, s); };
             if ((long)(bx - ax) * (by - ay) > 20000) Rows.For(ay, by + 1, line); else for (int y = ay; y <= by; y++) line(y);
+        }
+        int[] bendSolid = new int[0];
+        static unsafe void BendRow(byte[] px, int row0, int ax, int bx, double dy, double hx, double c, double q, double slant, double left, int len, int[] solids, float[] down, float[] col, double midY, double tall, double half, double scale, int[] from, int sw, int sh, Sprite s)
+        {
+            fixed (byte* p0 = px) fixed (int* f0 = from, solid = solids) fixed (float* drop = down, cols = col)
+            {
+                uint* f = (uint*)f0; byte* o = p0 + (long)(row0 + ax) * 4; double dyq = dy * q, dyc = dy * c;
+                for (int x = ax; x <= bx; x++, o += 4)
+                {
+                    double dx = x + 0.5 - hx, X1 = dx * c + dyq, Y1 = dyc - dx * q; X1 += Y1 * slant; double at = X1 - left; if (at < 0 || at >= len) continue; int cell = (int)at, k = solid[cell]; if (k < 0) continue;
+                    double row = ((Y1 - drop[cell] - midY) / tall + half) * scale - 0.5; if (row < -1 || row >= sh) continue;
+                    // Squeezed columns are averaged, so thin lines don't break up.
+                    double here = cols[cell], next = cell + 1 < len && solid[cell + 1] >= 0 ? cols[cell + 1] : here, wideStep = Math.Abs(next - here); if (wideStep < 6) here += (at - cell - 0.5) * (next - here);
+                    if (wideStep >= 1.5 && wideStep < 6)
+                    {
+                        int many = (int)Math.Ceiling(wideStep), a = 0, r = 0, g = 0, b = 0; for (int m = 0; m < many; m++) Pick(s, here + (m + 0.5) / many * wideStep - wideStep / 2, row, ref a, ref r, ref g, ref b);
+                        a /= many; r /= many; g /= many; b /= many; if (a >= 128) Over(o, (uint)(r << 16 | b), (uint)(a << 16 | g), k); continue;
+                    }
+                    int iu = (int)(here + 2) - 2, iv = (int)(row + 2) - 2; if (iu < -1 || iu >= sw) continue; uint p, p1, p2, p3;
+                    if ((uint)iu < (uint)(sw - 1) && (uint)iv < (uint)(sh - 1)) { uint* t = f + iv * sw + iu; p = t[0]; p1 = t[1]; p2 = t[sw]; p3 = t[sw + 1]; }
+                    else { bool l = iu >= 0, r = iu + 1 < sw; uint* t = f + iv * sw + iu; p = iv >= 0 && l ? t[0] : 0; p1 = iv >= 0 && r ? t[1] : 0; p2 = iv + 1 < sh && l ? t[sw] : 0; p3 = iv + 1 < sh && r ? t[sw + 1] : 0; }
+                    if ((p | p1 | p2 | p3) >> 24 == 0) continue;
+                    uint fu = (uint)((here - iu) * 256), fv = (uint)((row - iv) * 256), k11 = fu * fv >> 8, k10 = fu - k11, k01 = fv - k11, k00 = 256 - fu - fv + k11;
+                    uint ag = (p >> 8 & Two) * k00 + (p1 >> 8 & Two) * k10 + (p2 >> 8 & Two) * k01 + (p3 >> 8 & Two) * k11; if (ag >> 16 < 128) continue;
+                    Over(o, (p & Two) * k00 + (p1 & Two) * k10 + (p2 & Two) * k01 + (p3 & Two) * k11, ag, k);
+                }
+            }
         }
         // One smoothly read spot of a drawing, added to the sums.
         static void Pick(Sprite s, double u, double v, ref int a, ref int r, ref int g, ref int b)

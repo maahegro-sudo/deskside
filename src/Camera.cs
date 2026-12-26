@@ -426,7 +426,7 @@ namespace Deskside
         {
             FrameReady = null;
             if (graph != null) ((IMediaControl)graph).Stop();
-            if (finder != null) { finder.Dispose(); finder = null; }
+            if (finder != null || hands != null) Models.Tidy(); if (finder != null) { finder.Dispose(); finder = null; }
             if (hands != null) { hands.Dispose(); hands = null; }
             behind.Dispose();
             if (grabber != null) ((ISampleGrabber)grabber).SetCallback(null, 1);

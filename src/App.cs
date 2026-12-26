@@ -2210,6 +2210,11 @@ namespace Deskside
         {
             const int w = 1280, h = 720; var card = TestCard(w, h);
             check("every special effect is in one menu", delegate { return EffectEngine.BurstGroups.SelectMany(g => g.Value).OrderBy(n => n).SequenceEqual(EffectEngine.Bursts.OrderBy(n => n)) ? null : "missing or twice"; });
+            check("quick sums are as good as exact ones", delegate
+            {
+                for (double x = -900; x < 900; x += 0.0137) { if (Math.Abs(Quick.Sin(x) - Math.Sin(x)) > 0.00001 || Math.Abs(Quick.Cos(x) - Math.Cos(x)) > 0.00001) return "sine at " + x; if (Math.Abs(x) < 80 && Math.Abs(Quick.Exp((float)x) / Math.Exp((float)x) - 1) > 0.00002) return "power at " + x; }
+                return null;
+            });
             check("no effect or filter is there twice", delegate { var all = EffectEngine.Lasting.Concat(EffectEngine.Bursts).ToList(); var twice = all.GroupBy(n => n).Concat(Filter.Sets.SelectMany(x => x.Value).Select(f => f.Key).Where(n => n != "None").GroupBy(n => n)).FirstOrDefault(g => g.Count() > 1); return twice == null ? null : twice.Key; });
             check("every season and holiday has something of everything", delegate
             {

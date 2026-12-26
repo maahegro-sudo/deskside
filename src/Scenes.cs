@@ -24,23 +24,43 @@ namespace Deskside
             double c = Math.Cos(turn), n = Math.Sin(turn), hw = width / 2 * Math.Abs(squeeze), hh = s.H * scale / 2, ex = Math.Abs(c) * hw + Math.Abs(n) * hh, ey = Math.Abs(n) * hw + Math.Abs(c) * hh;
             int x0 = Math.Max(0, (int)(cx - ex)), x1 = Math.Min(w - 1, (int)(cx + ex) + 1), y0 = Math.Max(0, (int)(cy - ey)), y1 = Math.Min(h - 1, (int)(cy + ey) + 1); if (x1 < x0 || y1 < y0) return;
             int solid = (int)(Math.Min(1, alpha) * 256), ux = (int)(c / scale / squeeze * 65536), uy = (int)(n / scale / squeeze * 65536), vx = (int)(-n / scale * 65536), vy = (int)(c / scale * 65536);
+            var into = px; int wide = w, sw = s.W, sh = s.H; var from = s.Px;
             Action<int> line = delegate(int y)
             {
                 double dx = x0 + 0.5 - cx, dy = y + 0.5 - cy;
-                long u = (long)(((dx * c + dy * n) / scale / squeeze + s.W / 2.0 - 0.5) * 65536), v = (long)(((dy * c - dx * n) / scale + s.H / 2.0 - 0.5) * 65536);
-                for (int x = x0, i = (y * w + x0) * 4; x <= x1; x++, i += 4, u += ux, v += vx)
-                {
-                    int iu = (int)(u >> 16), iv = (int)(v >> 16); if (iu < -1 || iv < -1 || iu >= s.W || iv >= s.H) continue;
-                    int fu = (int)(u >> 8) & 255, fv = (int)(v >> 8) & 255, k11 = fu * fv >> 8, k10 = fu - k11, k01 = fv - k11, k00 = 256 - fu - fv + k11;
-                    int a = 0, r = 0, g = 0, b = 0;
-                    if (iv >= 0) { int o = iv * s.W + iu; if (iu >= 0) Mix(s.Px[o], k00, ref a, ref r, ref g, ref b); if (iu + 1 < s.W) Mix(s.Px[o + 1], k10, ref a, ref r, ref g, ref b); }
-                    if (iv + 1 < s.H) { int o = (iv + 1) * s.W + iu; if (iu >= 0) Mix(s.Px[o], k01, ref a, ref r, ref g, ref b); if (iu + 1 < s.W) Mix(s.Px[o + 1], k11, ref a, ref r, ref g, ref b); }
-                    if (a < 128) continue;
-                    int keep = 65536 - (a >> 8) * solid;
-                    px[i] = Top((px[i] * keep >> 16) + ((b >> 8) * solid >> 8)); px[i + 1] = Top((px[i + 1] * keep >> 16) + ((g >> 8) * solid >> 8)); px[i + 2] = Top((px[i + 2] * keep >> 16) + ((r >> 8) * solid >> 8));
-                }
+                long u = (long)(((dx * c + dy * n) / scale / squeeze + sw / 2.0 - 0.5) * 65536), v = (long)(((dy * c - dx * n) / scale + sh / 2.0 - 0.5) * 65536);
+                Strip(into, y * wide + x0, x1 - x0 + 1, from, sw, sh, u, v, ux, vx, solid);
             };
             if ((long)(x1 - x0) * (y1 - y0) > 30000) Rows.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
+        }
+
+        // One row of it. Two colours fit in one number, so blending four dots of the drawing takes half the sums.
+        const uint Two = 0xFF00FF;
+        static unsafe void Strip(byte[] px, int first, int many, int[] from, int sw, int sh, long u, long v, int ux, int vx, int solid)
+        {
+            fixed (byte* p0 = px) fixed (int* f0 = from)
+            {
+                uint* f = (uint*)f0; byte* o = p0 + (long)first * 4; uint lastX = (uint)(sw - 1), lastY = (uint)(sh - 1);
+                for (; many > 0; many--, o += 4, u += ux, v += vx)
+                {
+                    int iu = (int)(u >> 16), iv = (int)(v >> 16); uint p, q, r, s;
+                    if ((uint)iu < lastX && (uint)iv < lastY) { uint* at = f + iv * sw + iu; p = at[0]; q = at[1]; r = at[sw]; s = at[sw + 1]; }
+                    else
+                    {
+                        if (iu < -1 || iv < -1 || iu >= sw || iv >= sh) continue;
+                        bool left = iu >= 0, right = iu + 1 < sw; uint* at = f + iv * sw + iu; p = iv >= 0 && left ? at[0] : 0; q = iv >= 0 && right ? at[1] : 0; r = iv + 1 < sh && left ? at[sw] : 0; s = iv + 1 < sh && right ? at[sw + 1] : 0;
+                    }
+                    if ((p | q | r | s) >> 24 == 0) continue;
+                    uint fu = (uint)(u >> 8) & 255, fv = (uint)(v >> 8) & 255, k11 = fu * fv >> 8, k10 = fu - k11, k01 = fv - k11, k00 = 256 - fu - fv + k11;
+                    uint ag = (p >> 8 & Two) * k00 + (q >> 8 & Two) * k10 + (r >> 8 & Two) * k01 + (s >> 8 & Two) * k11; if (ag >> 16 < 128) continue;
+                    uint rb = (p & Two) * k00 + (q & Two) * k10 + (r & Two) * k01 + (s & Two) * k11; Over(o, rb, ag, solid);
+                }
+            }
+        }
+        static unsafe void Over(byte* o, uint rb, uint ag, int solid)
+        {
+            int keep = 65536 - (int)(ag >> 24) * solid, b = (o[0] * keep >> 16) + ((int)(rb >> 8 & 255) * solid >> 8), g = (o[1] * keep >> 16) + ((int)(ag >> 8 & 255) * solid >> 8), r = (o[2] * keep >> 16) + ((int)(rb >> 24) * solid >> 8);
+            o[0] = (byte)(b > 255 ? 255 : b); o[1] = (byte)(g > 255 ? 255 : g); o[2] = (byte)(r > 255 ? 255 : r);
         }
 
         static void Mix(int p, int k, ref int a, ref int r, ref int g, ref int b) { a += (int)((uint)p >> 24) * k; r += (p >> 16 & 255) * k; g += (p >> 8 & 255) * k; b += (p & 255) * k; }
@@ -71,17 +91,24 @@ namespace Deskside
             if (power <= 0 || r < 0.5) return;
             int x0 = Math.Max(0, (int)(cx - r)), x1 = Math.Min(w - 1, (int)(cx + r) + 1), y0 = Math.Max(0, (int)(cy - r)), y1 = Math.Min(h - 1, (int)(cy + r) + 1);
             int cr = colour >> 16 & 255, cg = colour >> 8 & 255, cb = colour & 255; float top = (float)(power * 256), over = (float)(1 / (r * r));
-            Action<int> line = delegate(int y)
-            {
-                float dy = (float)(y + 0.5 - cy), dx = (float)(x0 + 0.5 - cx);
-                for (int x = x0, i = (y * w + x0) * 4; x <= x1; x++, i += 4, dx++)
-                {
-                    float f = 1 - (dx * dx + dy * dy) * over; if (f <= 0) continue;
-                    f = flat ? Math.Min(1, f * 7) * (1.25f - f * 0.5f) : f * f * f; int k = (int)(f * top);
-                    px[i] += (byte)Math.Min(255 - px[i], (255 - px[i]) * (cb * k >> 8) / 255); px[i + 1] += (byte)Math.Min(255 - px[i + 1], (255 - px[i + 1]) * (cg * k >> 8) / 255); px[i + 2] += (byte)Math.Min(255 - px[i + 2], (255 - px[i + 2]) * (cr * k >> 8) / 255);
-                }
-            };
+            var into = px; int wide = w;
+            Action<int> line = delegate(int y) { Shine(into, y * wide + x0, x1 - x0 + 1, (float)(x0 + 0.5 - cx), (float)(y + 0.5 - cy), over, top, cr, cg, cb, flat); };
             if ((long)(x1 - x0) * (y1 - y0) > 30000) Rows.For(y0, y1 + 1, line); else for (int y = y0; y <= y1; y++) line(y);
+        }
+        static unsafe void Shine(byte[] px, int first, int many, float dx, float dy, float over, float top, int cr, int cg, int cb, bool flat)
+        {
+            dy *= dy; if (1 - dy * over <= 0) return;
+            fixed (byte* p0 = px)
+            {
+                byte* o = p0 + (long)first * 4;
+                for (; many > 0; many--, o += 4, dx++)
+                {
+                    float f = 1 - (dx * dx + dy) * over; if (f <= 0) { if (dx > 0) return; continue; }
+                    f = flat ? Math.Min(1, f * 7) * (1.25f - f * 0.5f) : f * f * f; int k = (int)(f * top); if (k == 0) continue;
+                    int b = 255 - o[0], g = 255 - o[1], r = 255 - o[2], tb = b * (cb * k >> 8) / 255, tg = g * (cg * k >> 8) / 255, tr = r * (cr * k >> 8) / 255;
+                    o[0] += (byte)(tb > b ? b : tb); o[1] += (byte)(tg > g ? g : tg); o[2] += (byte)(tr > r ? r : tr);
+                }
+            }
         }
 
         // Large soft light, worked out on a coarse grid and smoothed. x runs to the picture's width over its height, y to 1; the result is blue, green, red from 0 to 255.
@@ -271,8 +298,8 @@ namespace Deskside
             Veil(4, delegate(double x, double y, float[] to, int at)
             {
                 // Bright lines where several slow waves meet.
-                double u = x * 7, v = y * 7, c = 0; for (int n = 0; n < 3; n++) { double a = u + Math.Sin(v * (1 + n * 0.45) + t * (0.7 + n * 0.2) + n * 2), b = v + Math.Cos(u * (1 + n * 0.4) - t * (0.6 + n * 0.17) + n); c += Math.Abs(Math.Sin(a) + Math.Sin(b)); u = a; v = b; }
-                double light = Math.Pow(Math.Max(0, 1 - c / 3.1), 3) * (1.15 - y * 0.7), ray = Math.Max(0, Math.Sin(x * 5 + y * 1.6 + Math.Sin(t * 0.3) * 1.5)) * (1 - y) * 0.2; light = light * 0.95 + ray;
+                double u = x * 7, v = y * 7, c = 0; for (int n = 0; n < 3; n++) { double a = u + Quick.Sin(v * (1 + n * 0.45) + t * (0.7 + n * 0.2) + n * 2), b = v + Quick.Cos(u * (1 + n * 0.4) - t * (0.6 + n * 0.17) + n); c += Math.Abs(Quick.Sin(a) + Quick.Sin(b)); u = a; v = b; }
+                double dim = Math.Max(0, 1 - c / 3.1), light = dim * dim * dim * (1.15 - y * 0.7), ray = Math.Max(0, Math.Sin(x * 5 + y * 1.6 + Math.Sin(t * 0.3) * 1.5)) * (1 - y) * 0.2; light = light * 0.95 + ray;
                 to[at] = (float)(light * 230); to[at + 1] = (float)(light * 245); to[at + 2] = (float)(light * 170);
             });
             for (int i = 0; i < 34; i++)
@@ -377,8 +404,8 @@ namespace Deskside
                 {
                     double ex = Math.Min(x, w - 1 - x); if (!all && ex > inset + round + soft) { int jump = w - 2 * x; if (jump > 1) { x += jump - 1; i += (jump - 1) * 4; } continue; }
                     double qx = inset + round - ex, qy = inset + round - ey, d = (qx > 0 && qy > 0 ? Math.Sqrt(qx * qx + qy * qy) : Math.Max(qx, qy)) - round, away = Math.Abs(d); if (away > soft) continue;
-                    double p = Math.Atan2(y - h / 2.0, x - w / 2.0) + t * 0.7, g = Math.Pow(1 - away / soft, 3) * 0.75, core = Math.Min(1, Math.Max(0, line - away + 0.5));
-                    double r0 = 0.5 + 0.5 * Math.Sin(p), g0 = 0.35 + 0.35 * Math.Sin(p + 2.4), b0 = 0.75 + 0.25 * Math.Sin(p + 4);
+                    double p = Math.Atan2(y - h / 2.0, x - w / 2.0) + t * 0.7, near = 1 - away / soft, g = near * near * near * 0.75, core = Math.Min(1, Math.Max(0, line - away + 0.5));
+                    double r0 = 0.5 + 0.5 * Quick.Sin(p), g0 = 0.35 + 0.35 * Quick.Sin(p + 2.4), b0 = 0.75 + 0.25 * Quick.Sin(p + 4);
                     px[i] = Top((int)(px[i] + (255 - px[i]) * Math.Min(1, b0 * g + core))); px[i + 1] = Top((int)(px[i + 1] + (255 - px[i + 1]) * Math.Min(1, g0 * g + core * 0.9))); px[i + 2] = Top((int)(px[i + 2] + (255 - px[i + 2]) * Math.Min(1, r0 * g + core * 0.95)));
                 }
             });
@@ -486,32 +513,52 @@ namespace Deskside
             });
         }
 
-        void Sketch(double t)
+        unsafe void Sketch(double t)
         {
-            Buffer.BlockCopy(px, 0, copy, 0, px.Length); int row = w * 4, far = Math.Max(1, h / 720), hatch = Math.Max(5, h / 110);
-            Rows.For(0, h, y =>
+            int far = Math.Max(1, h / 720), hatch = Math.Max(5, h / 110), wide = w, high = h; var into = px; var light = Greys();
+            Rows.Blocks(0, h, (from, until) =>
             {
-                for (int x = 0, i = y * row; x < w; x++, i += 4)
-                {
-                    int l = (y * w + Math.Max(0, x - far)) * 4, r = (y * w + Math.Min(w - 1, x + far)) * 4, u = (Math.Max(0, y - far) * w + x) * 4, d = (Math.Min(h - 1, y + far) * w + x) * 4, g = Grey(copy, i);
-                    int e = Math.Abs(Grey(copy, l) - Grey(copy, r)) + Math.Abs(Grey(copy, u) - Grey(copy, d)); int v = 246 - Math.Min(215, Math.Max(0, e - 7) * 6);
-                    if (g < 105 && (x + y) % hatch < 1 + hatch / 5) v -= 58; if (g < 62 && (x - y + h * 8) % hatch < 1 + hatch / 5) v -= 58; v -= (int)((Rand(7, x / 2, y / 2) - 0.5) * 12);
-                    v = Math.Max(24, Math.Min(252, v)); px[i] = (byte)(v * 236 / 255); px[i + 1] = (byte)(v * 248 / 255); px[i + 2] = (byte)v;
-                }
+                fixed (byte* p0 = into, l0 = light)
+                    for (int y = from; y < until; y++)
+                    {
+                        byte* o = p0 + (long)y * wide * 4, l = l0 + (long)y * wide, up = l0 + (long)Math.Max(0, y - far) * wide, low = l0 + (long)Math.Min(high - 1, y + far) * wide; int grain = 0;
+                        for (int x = 0; x < wide; x++, o += 4)
+                        {
+                            int g = l[x], a = l[x < far ? 0 : x - far] - l[x + far < wide ? x + far : wide - 1], b = up[x] - low[x], sa = a >> 31, sb = b >> 31, e = (a ^ sa) - sa + (b ^ sb) - sb, v = 246 - Math.Min(215, Math.Max(0, e - 7) * 6);
+                            if (g < 105 && (x + y) % hatch < 1 + hatch / 5) v -= 58; if (g < 62 && (x - y + high * 8) % hatch < 1 + hatch / 5) v -= 58; if ((x & 1) == 0) grain = (int)((Rand(7, x / 2, y / 2) - 0.5) * 12); v -= grain;
+                            v = Math.Max(24, Math.Min(252, v)); o[0] = (byte)(v * 236 / 255); o[1] = (byte)(v * 248 / 255); o[2] = (byte)v;
+                        }
+                    }
             });
         }
-
-        void ComicDots(double t)
+        // How light each dot is.
+        byte[] greys;
+        unsafe byte[] Greys()
         {
-            Buffer.BlockCopy(px, 0, copy, 0, px.Length); int cell = Math.Max(4, h / 100), far = Math.Max(1, h / 540);
-            Rows.For(0, h, y =>
+            if (greys == null || greys.Length != w * h) greys = new byte[w * h]; var to = greys; var from = px; int wide = w;
+            Rows.Blocks(0, h, (a, b) => { fixed (byte* p0 = from, o = to) { uint* p = (uint*)p0; for (int i = a * wide, end = b * wide; i < end; i++) { uint v = p[i]; o[i] = (byte)((v & 255) * 29 + (v >> 8 & 255) * 150 + (v >> 16 & 255) * 77 >> 8); } } }); return to;
+        }
+
+        unsafe void ComicDots(double t)
+        {
+            int cell = Math.Max(4, h / 100), far = Math.Max(1, h / 540), wide = w, high = h; var into = px; var light = Greys();
+            // How far a spot is from the middle of its dot depends on the two diagonals it's on, and the dot's size on how light it is. Both are worked out ahead.
+            var one = new double[w + h]; var two = new double[w + h]; for (int i = 0; i < w + h; i++) { double a = i * 0.7071 / cell, b = (i - h) * 0.7071 / cell; a -= Math.Floor(a) + 0.5; b -= Math.Floor(b) + 0.5; one[i] = a * a; two[i] = b * b; }
+            var dots = new double[256]; var full = new double[256]; for (int g = 0; g < 256; g++) { dots[g] = Math.Sqrt(1 - Math.Min(1, g / 215.0)) * 0.72; double past = dots[g] + 0.51 / (cell * 0.9); full[g] = past * past; } var ladder = new int[1024]; for (int i = 0; i < 1024; i++) { int v = i - 512; ladder[i] = v < 40 ? 0 : v < 110 ? 90 : v < 175 ? 165 : 255; }
+            Rows.Blocks(0, h, (from, until) =>
             {
-                for (int x = 0, i = y * w * 4; x < w; x++, i += 4)
-                {
-                    int l = (y * w + Math.Max(0, x - far)) * 4, r = (y * w + Math.Min(w - 1, x + far)) * 4, u = (Math.Max(0, y - far) * w + x) * 4, d = (Math.Min(h - 1, y + far) * w + x) * 4, g = Grey(copy, i), e = Math.Abs(Grey(copy, l) - Grey(copy, r)) + Math.Abs(Grey(copy, u) - Grey(copy, d));
-                    double a = (x + y) * 0.7071 / cell, b = (x - y) * 0.7071 / cell; a -= Math.Floor(a) + 0.5; b -= Math.Floor(b) + 0.5; double dot = Math.Sqrt(1 - Math.Min(1, g / 215.0)) * 0.72, ink = Math.Min(1, Math.Max(0, (dot - Math.Sqrt(a * a + b * b)) * cell * 0.9 + 0.5)); int line = Math.Min(256, Math.Max(0, e - 46) * 7);
-                    for (int c = 0; c < 3; c++) { int v = g + (copy[i + c] - g) * 9 / 5; v = v < 40 ? 0 : v < 110 ? 90 : v < 175 ? 165 : 255; v = (int)(v * (1 - ink * 0.42)); px[i + c] = (byte)(v * (256 - line) >> 8); }
-                }
+                fixed (byte* p0 = into, l0 = light) fixed (double* first = one, second = two, size = dots, reach = full) fixed (int* steps = ladder)
+                    for (int y = from; y < until; y++)
+                    {
+                        byte* o = p0 + (long)y * wide * 4, l = l0 + (long)y * wide, up = l0 + (long)Math.Max(0, y - far) * wide, low = l0 + (long)Math.Min(high - 1, y + far) * wide; double* da = first + y, db = second + high - y;
+                        for (int x = 0; x < wide; x++, o += 4)
+                        {
+                            int g = l[x], a = l[x < far ? 0 : x - far] - l[x + far < wide ? x + far : wide - 1], b = up[x] - low[x], sa = a >> 31, sb = b >> 31, e = (a ^ sa) - sa + (b ^ sb) - sb; double d = da[x] + db[x], ink = d > reach[g] ? 0 : Math.Min(1, Math.Max(0, (size[g] - Math.Sqrt(d)) * cell * 0.9 + 0.5)); int line = 256 - Math.Min(256, Math.Max(0, e - 46) * 7);
+                            // Few colours, each a step brighter than it was.
+                            int b0 = steps[g + (o[0] - g) * 9 / 5 + 512], g0 = steps[g + (o[1] - g) * 9 / 5 + 512], r0 = steps[g + (o[2] - g) * 9 / 5 + 512]; if (ink > 0) { double keep = 1 - ink * 0.42; b0 = (int)(b0 * keep); g0 = (int)(g0 * keep); r0 = (int)(r0 * keep); }
+                            o[0] = (byte)(b0 * line >> 8); o[1] = (byte)(g0 * line >> 8); o[2] = (byte)(r0 * line >> 8);
+                        }
+                    }
             });
         }
 

@@ -47,8 +47,8 @@ namespace Deskside
         static V Mix(int a, int b, float k) { return Mix(new V(a), new V(b), k); }
         // From 0 to 1 as x goes from a to b, easing in and out. a may be the larger one.
         static float Ease(float a, float b, float x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
-        static float Sin(float x) { return (float)Math.Sin(x); }
-        static float Exp(float x) { return x < -12 ? 0 : (float)Math.Exp(x); }
+        static float Sin(float x) { return (float)Quick.Sin(x); }
+        static float Exp(float x) { return x < -12 ? 0 : Quick.Exp(x); }
         static float Abs(float x) { return x < 0 ? -x : x; }
         static float Root(float x) { return (float)Math.Sqrt(x); }
         static int Floor(float x) { int i = (int)x; return x < i ? i - 1 : i; }

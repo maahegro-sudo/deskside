@@ -283,42 +283,75 @@ namespace Deskside
         byte[] smooth;
         unsafe void Skin(byte[] px, int w, int h, int amount)
         {
-            if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Soften(px, smooth, w, h, Math.Max(2, w / 170)); int most = 14 + amount * 22 / 100;
-            Rows.For(0, h, y =>
+            int radius = Math.Max(2, w / 170), by = radius >= 6 ? 2 : 1, W = (w + by - 1) / by, H = (h + by - 1) / by, most = 14 + amount * 22 / 100;
+            if (by == 1) { if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Blur(px, smooth, w, h, radius); } else Lessen(px, w, h, by, radius);
+            // Every division but a rare one is done ahead: how much each likeness counts, and a multiplication that gives the same as dividing by "most".
+            var counts = new int[257]; for (int i = 0; i < 257; i++) counts[i] = i * amount / 100; uint share = (1u << 18) / (uint)most + 1; var into = px; var calm = by == 1 ? smooth : little; int[] cell; uint[] shares; Places(w, by, W, out cell, out shares);
+            // A dot can only be skin if one of the four small dots around it nearly is, in red and in blue. That rules out most of the room before any real work.
+            if (maybe == null || maybe.Length != (W + 1) * (H + 1)) maybe = new byte[(W + 1) * (H + 1)]; var could = maybe;
+            Rows.Blocks(0, H, (from, until) =>
             {
-                fixed (byte* a = px, s = smooth)
+                fixed (byte* s = calm, m = could) for (int y = from; y < until; y++)
                 {
-                    byte* p = a + (long)y * w * 4, q = s + (long)y * w * 4;
-                    for (int x = 0; x < w; x++, p += 4, q += 4)
-                    {
-                        // Judged on the smoothed picture, so single spots don't decide. Works from fair to dark skin, which differ in light far more than in hue.
-                        int b = q[0], g = q[1], r = q[2], l = (b * 29 + g * 150 + r * 77) >> 8, cb = b - l, cr = r - l; if (cr < 6 || cb > -4 || l < 28) continue;
-                        int like = Math.Min(256, Math.Min((cr - 6) * 22, (-4 - cb) * 22)); int away = cr * 256 / (l + 20); if (away > 150) like = like * Math.Max(0, 200 - away) / 50; if (like <= 0) continue;
-                        int d = Math.Abs(p[0] - b) + Math.Abs(p[1] - g) * 2 + Math.Abs(p[2] - r) >> 2; if (d >= most) continue; int k = like * amount / 100 * (most - d) / most;
-                        p[0] = (byte)(p[0] + ((b - p[0]) * k >> 8)); p[1] = (byte)(p[1] + ((g - p[1]) * k >> 8)); p[2] = (byte)(p[2] + ((r - p[2]) * k >> 8));
-                    }
+                    uint* q = (uint*)s + (long)y * W; byte* o = m + (long)y * (W + 1);
+                    for (int x = 0; x < W; x++) { uint v = q[x]; int b = (int)(v & 255), g = (int)(v >> 8 & 255), r = (int)(v >> 16 & 255), l = (b * 29 + g * 150 + r * 77) >> 8; o[x] = (byte)((r - l >= 4 ? 1 : 0) | (b - l <= -2 ? 2 : 0)); } o[W] = o[W - 1];
                 }
             });
+            Rows.Blocks(0, h, (from, until) =>
+            {
+                var line = new ulong[(W + 1) * 2]; var soft = new uint[w];
+                fixed (byte* a = into, s = calm, m = could) fixed (int* count = counts, cells = cell) fixed (uint* part = shares, row = soft) fixed (ulong* mid = line)
+                    for (int y = from; y < until; y++)
+                    {
+                        int Y = by == 1 ? y : Between((uint*)s, W, H, y, by, mid); byte* m0 = m + (long)Y * (W + 1), m1 = Y + 1 < H ? m0 + W + 1 : m0;
+                        if (by == 1) SkinRow((uint*)a + (long)y * w, (uint*)s + (long)y * W, w, count, most, share); else if (Enlarge(mid, cells, part, m0, m1, row, w)) SkinRow((uint*)a + (long)y * w, row, w, count, most, share);
+                    }
+            });
         }
+        // One row of the smoothed picture at full size, where it could be skin. The rest is left black. Says whether there was any.
+        static unsafe bool Enlarge(ulong* mid, int* cells, uint* shares, byte* m0, byte* m1, uint* o, int w)
+        {
+            bool any = false;
+            for (int x = 0; x < w; x++)
+            {
+                int at = cells[x]; if ((m0[at] | m0[at + 1] | m1[at] | m1[at + 1]) != 3) { o[x] = 0; continue; }
+                ulong* m = mid + at * 2; uint f = shares[x], e = 256 - f; ulong br = m[0] * e + m[2] * f + 0x0000800000008000; uint g = (uint)m[1] * e + (uint)m[3] * f + 32768; any = true;
+                o[x] = (uint)(br >> 16) & 0xFF | (uint)(br >> 32) & 0xFF0000 | g >> 8 & 0xFF00;
+            }
+            return any;
+        }
+        static unsafe void SkinRow(uint* p, uint* q, int w, int* count, int most, uint share)
+        {
+            for (uint* end = p + w; p < end; p++, q++)
+            {
+                // Judged on the smoothed picture, so single spots don't decide. Works from fair to dark skin, which differ in light far more than in hue.
+                uint v = *q; if ((v & 0xFFFFFF) == 0) continue; int b = (int)(v & 255), g = (int)(v >> 8 & 255), r = (int)(v >> 16 & 255), l = (b * 29 + g * 150 + r * 77) >> 8, cb = b - l, cr = r - l; if (cr < 6 || cb > -4 || l < 28) continue;
+                int like = cr - 6 < -4 - cb ? cr - 6 : -4 - cb; like = like > 11 ? 256 : like * 22; if (cr * 256 >= 151 * (l + 20)) like = like * Math.Max(0, 200 - cr * 256 / (l + 20)) / 50; if (like <= 0) continue;
+                // No branches here: camera noise makes them a coin toss, which is what processors are worst at.
+                v = *p; int b0 = (int)(v & 255), g0 = (int)(v >> 8 & 255), r0 = (int)(v >> 16 & 255), db = b - b0, dg = g - g0, dr = r - r0, sb = db >> 31, sg = dg >> 31, sr = dr >> 31, left = most - ((db ^ sb) - sb + ((dg ^ sg) - sg) * 2 + ((dr ^ sr) - sr) >> 2); left &= ~(left >> 31);
+                int k = (int)((uint)(count[like] * left) * share >> 18); *p = v & 0xFF000000 | (uint)(b0 + (db * k >> 8) | g0 + (dg * k >> 8) << 8 | r0 + (dr * k >> 8) << 16);
+            }
+        }
+        byte[] maybe;
 
         // Crisper edges. Very small differences are left alone, because those are mostly camera noise.
         unsafe void Sharpen(byte[] px, int w, int h, int amount)
         {
-            if (w < 5 || h < 5) return; if (smooth == null || smooth.Length != px.Length) smooth = new byte[px.Length]; Buffer.BlockCopy(px, 0, smooth, 0, px.Length); int far = w >= 1600 ? 2 : 1, k = amount * 256 / 90, row = w * 4;
-            Rows.For(far, h - far, y =>
-            {
-                fixed (byte* a = px, s = smooth)
-                {
-                    byte* p = a + (long)y * row + far * 4, q = s + (long)y * row + far * 4; int up = far * row, side = far * 4;
-                    for (int x = far; x < w - far; x++, p += 4, q += 4)
-                    {
-                        int d = 4 * (q[1] * 2 + q[2] + q[0]) - (q[1 - up] + q[1 + up] + q[1 - side] + q[1 + side]) * 2 - (q[2 - up] + q[2 + up] + q[2 - side] + q[2 + side]) - (q[-up] + q[up] + q[-side] + q[side]) >> 4;
-                        d = d > 3 ? d - 3 : d < -3 ? d + 3 : 0; if (d == 0) continue; d = d * k >> 8; d = d > 40 ? 40 : d < -40 ? -40 : d;
-                        int b = p[0] + d, g = p[1] + d, r = p[2] + d; p[0] = (byte)(b < 0 ? 0 : b > 255 ? 255 : b); p[1] = (byte)(g < 0 ? 0 : g > 255 ? 255 : g); p[2] = (byte)(r < 0 ? 0 : r > 255 ? 255 : r);
-                    }
-                }
-            });
+            if (w < 5 || h < 5) return; if (light == null || light.Length != w * h) light = new ushort[w * h]; int far = w >= 1600 ? 2 : 1, k = amount * 256 / 90; var into = px; var lights = light;
+            Rows.Blocks(0, h, (from, until) => { fixed (byte* a = into) fixed (ushort* s = lights) { uint* p = (uint*)a; for (int i = from * w, end = until * w; i < end; i++) { uint v = p[i]; s[i] = (ushort)((v & 255) + (v >> 7 & 510) + (v >> 16 & 255)); } } });
+            // What each difference adds, with very small ones left alone and large ones held back.
+            var adds = new int[1024]; for (int i = 0; i < 1024; i++) { int d = i - 512; d = d > 3 ? d - 3 : d < -3 ? d + 3 : 0; d = d * k >> 8; adds[i] = d > 40 ? 40 : d < -40 ? -40 : d; }
+            Rows.Blocks(far, h - far, (from, until) => { fixed (byte* a = into) fixed (ushort* s = lights) fixed (int* add = adds) for (int y = from; y < until; y++) SharpRow(a + ((long)y * w + far) * 4, s + (long)y * w + far, w - far * 2, far * w, far, add + 512); });
         }
+        static unsafe void SharpRow(byte* p, ushort* q, int many, int up, int side, int* add)
+        {
+            for (ushort* end = q + many; q < end; p += 4, q++)
+            {
+                int d = add[q[0] * 4 - (q[-up] + q[up] + q[-side] + q[side]) >> 4], b = p[0] + d, g = p[1] + d, r = p[2] + d; if ((uint)b > 255) b = ~(b >> 31) & 255; if ((uint)g > 255) g = ~(g >> 31) & 255; if ((uint)r > 255) r = ~(r >> 31) & 255;
+                p[0] = (byte)b; p[1] = (byte)g; p[2] = (byte)r;
+            }
+        }
+        ushort[] light;
 
         // Dark, mid and light versions of one hue, picked by how bright the pixel is. The hue runs the other way round from the tints (green is 240), which saved filters rely on.
         static void WashCurves(int hue, out int[] b, out int[] g, out int[] r)
@@ -362,44 +395,62 @@ namespace Deskside
         unsafe void Soften(byte[] from, byte[] to, int w, int h, int radius)
         {
             int by = radius >= 16 ? 4 : radius >= 6 ? 2 : 1; if (by == 1) { Blur(from, to, w, h, radius); return; }
+            Lessen(from, w, h, by, radius); var small = little; int W = (w + by - 1) / by, H = (h + by - 1) / by; int[] cell; uint[] share; Places(w, by, W, out cell, out share);
+            Rows.Blocks(0, h, (first, until) =>
+            {
+                var line = new ulong[(W + 1) * 2];
+                fixed (byte* a = small, b = to) fixed (uint* shares = share) fixed (int* cells = cell) fixed (ulong* mid = line)
+                    for (int y = first; y < until; y++)
+                    {
+                        Between((uint*)a, W, H, y, by, mid); Enlarge(mid, cells, shares, (uint*)b + (long)y * w, w);
+                    }
+            });
+        }
+        static unsafe void Enlarge(ulong* mid, int* cells, uint* shares, uint* o, int w)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                ulong* m = mid + cells[x] * 2; uint f = shares[x], e = 256 - f; ulong br = m[0] * e + m[2] * f + 0x0000800000008000; uint g = (uint)m[1] * e + (uint)m[3] * f + 32768;
+                o[x] = (uint)(br >> 16) & 0xFF | (uint)(br >> 32) & 0xFF0000 | g >> 8 & 0xFF00 | 0xFF000000;
+            }
+        }
+        // Where each column of the full picture comes from in the small one: which dot, and how far towards the next.
+        static void Places(int w, int by, int W, out int[] cell, out uint[] share)
+        {
+            cell = new int[w]; share = new uint[w]; for (int x = 0; x < w; x++) { int fx = Math.Max(0, (2 * x + 1) * 128 / by - 128); cell[x] = Math.Min(W - 1, fx >> 8); share[x] = (uint)(fx & 255); }
+        }
+        // Two rows of the small picture blended for one row of the full one, blue and red together, then green. One more at the end stands in for the edge.
+        static unsafe int Between(uint* a, int W, int H, int y, int by, ulong* mid)
+        {
+            int fy = Math.Max(0, (2 * y + 1) * 128 / by - 128), Y = Math.Min(H - 1, fy >> 8), Y2 = Math.Min(H - 1, Y + 1); uint low = (uint)(fy & 255), high = 256 - low; uint* p = a + (long)Y * W, q = a + (long)Y2 * W;
+            for (int X = 0; X < W; X++) { uint u = p[X], v = q[X], br = (u & 0xFF00FF) * high + (v & 0xFF00FF) * low; mid[X * 2] = br & 0xFFFF | (ulong)(br & 0xFFFF0000) << 16; mid[X * 2 + 1] = (u >> 8 & 255) * high + (v >> 8 & 255) * low; }
+            mid[W * 2] = mid[W * 2 - 2]; mid[W * 2 + 1] = mid[W * 2 - 1]; return Y;
+        }
+        // The small copy, blurred.
+        unsafe void Lessen(byte[] from, int w, int h, int by, int radius)
+        {
             int W = (w + by - 1) / by, H = (h + by - 1) / by; if (little == null || little.Length != W * H * 4) little = new byte[W * H * 4];
+            var small = little; int fewer = by == 4 ? 4 : 2;   // shifts for a full square
             Rows.For(0, H, Y =>
             {
-                fixed (byte* a = from, b = little)
+                fixed (byte* a0 = from, b0 = small)
                 {
-                    int y0 = Y * by, y1 = Math.Min(h, y0 + by);
-                    for (int X = 0; X < W; X++)
+                    int y0 = Y * by, many = Math.Min(h, y0 + by) - y0, whole = many == by ? w / by : 0; uint* a = (uint*)a0 + (long)y0 * w, o = (uint*)b0 + Y * W;
+                    for (int X = 0; X < W; X++, a += by)
                     {
-                        int x0 = X * by, x1 = Math.Min(w, x0 + by), n = (x1 - x0) * (y1 - y0), s0 = 0, s1 = 0, s2 = 0;
-                        for (int y = y0; y < y1; y++) { byte* p = a + ((long)y * w + x0) * 4; for (int x = x0; x < x1; x++, p += 4) { s0 += p[0]; s1 += p[1]; s2 += p[2]; } }
-                        byte* q = b + (Y * W + X) * 4; q[0] = (byte)(s0 / n); q[1] = (byte)(s1 / n); q[2] = (byte)(s2 / n); q[3] = 255;
+                        // Blue and red are added up together.
+                        int wide = Math.Min(by, w - X * by); uint br = 0, g = 0; uint* p = a; for (int y = 0; y < many; y++, p += w) for (int x = 0; x < wide; x++) { uint v = p[x]; br += v & 0xFF00FF; g += v >> 8 & 255; }
+                        if (X < whole) o[X] = br >> fewer & 0xFF00FF | g >> fewer << 8 | 0xFF000000; else { uint n = (uint)(many * wide); o[X] = (br & 0xFFFF) / n | g / n << 8 | (br >> 16) / n << 16 | 0xFF000000; }
                     }
                 }
             });
             Blur(little, little, W, H, Math.Max(1, (radius + by / 2) / by));
-            // Back up to size, blending between neighbours so no blocks show. Where each column comes from is the same for every row.
-            var left = new int[w]; var right = new int[w]; var mix = new int[w];
-            for (int x = 0; x < w; x++) { int fx = Math.Max(0, (2 * x + 1) * 128 / by - 128), X = Math.Min(W - 1, fx >> 8); left[x] = X * 4; right[x] = Math.Min(W - 1, X + 1) * 4; mix[x] = fx & 255; }
-            Rows.For(0, h, y =>
-            {
-                fixed (byte* a = little, b = to) fixed (int* from0 = left, from1 = right, share = mix)
-                {
-                    int fy = Math.Max(0, (2 * y + 1) * 128 / by - 128), Y = Math.Min(H - 1, fy >> 8), Y2 = Math.Min(H - 1, Y + 1); fy &= 255; int gy = 256 - fy;
-                    byte* up = a + (long)Y * W * 4, low = a + (long)Y2 * W * 4, o = b + (long)y * w * 4;
-                    for (int x = 0, end = w; x < end; x++, o += 4)
-                    {
-                        int fx = share[x], gx = 256 - fx; byte* p = up + from0[x], q = up + from1[x], r = low + from0[x], s = low + from1[x];
-                        o[0] = (byte)(((p[0] * gx + q[0] * fx) * gy + (r[0] * gx + s[0] * fx) * fy + 32768) >> 16); o[1] = (byte)(((p[1] * gx + q[1] * fx) * gy + (r[1] * gx + s[1] * fx) * fy + 32768) >> 16); o[2] = (byte)(((p[2] * gx + q[2] * fx) * gy + (r[2] * gx + s[2] * fx) * fy + 32768) >> 16);
-                        o[3] = 255;
-                    }
-                }
-            });
         }
 
         // Two box passes in each direction. The cost doesn't grow with the radius.
         void Blur(byte[] from, byte[] to, int w, int h, int radius)
         {
-            radius = Math.Min(radius, Math.Min(w, h) / 2 - 1);
+            radius = Math.Min(Widest, Math.Min(radius, Math.Min(w, h) / 2 - 1));
             for (int pass = 0; pass < 2; pass++)
             {
                 byte[] a = pass == 0 ? from : to;
@@ -408,20 +459,21 @@ namespace Deskside
             }
         }
 
-        // Dividing by the same number over and over is quicker as a multiplication; it's exact for sums this small.
-        static ulong Share(int size) { return (1UL << 40) / (ulong)size + 1; }
+        // Dividing by the same number over and over is quicker as a multiplication. Two sums share one number, and up to 256 wide the result is exact.
+        const int Widest = 127;
+        static ulong Share(int size) { return (1UL << 24) / (ulong)size + 1; }
 
         static unsafe void Across(byte[] from, byte[] to, int w, int y, int radius)
         {
-            ulong share = Share(radius * 2 + 1);
+            uint share = (uint)Share(radius * 2 + 1);
             fixed (byte* f = from, t = to)
             {
-                byte* a = f + (long)y * w * 4, o = t + (long)y * w * 4, last = a + (w - 1) * 4; uint b = 0, g = 0, r = 0;
-                for (int k = -radius; k <= radius; k++) { byte* p = a + Math.Max(0, Math.Min(w - 1, k)) * 4; b += p[0]; g += p[1]; r += p[2]; }
-                for (int x = 0; x < w; x++, o += 4)
+                uint* a = (uint*)f + (long)y * w, o = (uint*)t + (long)y * w; int last = w - 1; ulong br = 0; uint g = 0;
+                for (int k = -radius; k <= radius; k++) { uint p = a[Math.Max(0, Math.Min(last, k))]; br += p & 0xFF | (ulong)(p & 0xFF0000) << 16; g += p >> 8 & 0xFF; }
+                for (int x = 0; x < w; x++)
                 {
-                    o[0] = (byte)(b * share >> 40); o[1] = (byte)(g * share >> 40); o[2] = (byte)(r * share >> 40);
-                    byte* n = x + radius + 1 < w ? a + (x + radius + 1) * 4 : last, p = x > radius ? a + (x - radius) * 4 : a; b += (uint)(n[0] - p[0]); g += (uint)(n[1] - p[1]); r += (uint)(n[2] - p[2]);
+                    ulong m = br * share; o[x] = (uint)(m >> 24) & 0xFF | (uint)(m >> 40) & 0xFF0000 | g * share >> 24 << 8 | 0xFF000000;
+                    uint n = a[x + radius + 1 < w ? x + radius + 1 : last], q = a[x > radius ? x - radius : 0]; br += (n & 0xFF | (ulong)(n & 0xFF0000) << 16) - (q & 0xFF | (ulong)(q & 0xFF0000) << 16); g += (n >> 8 & 0xFF) - (q >> 8 & 0xFF);
                 }
             }
         }
@@ -429,18 +481,18 @@ namespace Deskside
         // Several columns side by side, row after row, because memory is read quickest in that order.
         static unsafe void Down(byte[] from, byte[] to, int w, int h, int x0, int x1, int radius)
         {
-            ulong share = Share(radius * 2 + 1); int wide = (x1 - x0) * 4, row = w * 4; var sums = new uint[wide];
-            fixed (byte* f = from, t = to) fixed (uint* sum = sums)
+            uint share = (uint)Share(radius * 2 + 1); int wide = x1 - x0; var sums = new ulong[wide * 2];
+            fixed (byte* f = from, t = to) fixed (ulong* sum = sums)
             {
-                byte* a = f + x0 * 4, o = t + x0 * 4;
-                for (int k = -radius; k <= radius; k++) { byte* p = a + (long)Math.Max(0, Math.Min(h - 1, k)) * row; for (int i = 0; i < wide; i++) sum[i] += p[i]; }
-                for (int y = 0; y < h; y++, o += row)
+                uint* a = (uint*)f + x0, o = (uint*)t + x0;
+                for (int k = -radius; k <= radius; k++) { uint* p = a + (long)Math.Max(0, Math.Min(h - 1, k)) * w; for (int i = 0; i < wide; i++) { uint v = p[i]; sum[i * 2] += v & 0xFF | (ulong)(v & 0xFF0000) << 16; sum[i * 2 + 1] += v >> 8 & 0xFF; } }
+                for (int y = 0; y < h; y++, o += w)
                 {
-                    byte* n = a + (long)Math.Min(h - 1, y + radius + 1) * row, p = a + (long)Math.Max(0, y - radius) * row;
-                    for (int i = 0; i < wide; i += 4)
+                    uint* n = a + (long)Math.Min(h - 1, y + radius + 1) * w, p = a + (long)Math.Max(0, y - radius) * w; ulong* s = sum;
+                    for (int i = 0; i < wide; i++, s += 2)
                     {
-                        o[i] = (byte)(sum[i] * share >> 40); o[i + 1] = (byte)(sum[i + 1] * share >> 40); o[i + 2] = (byte)(sum[i + 2] * share >> 40);
-                        sum[i] += (uint)(n[i] - p[i]); sum[i + 1] += (uint)(n[i + 1] - p[i + 1]); sum[i + 2] += (uint)(n[i + 2] - p[i + 2]);
+                        ulong br = s[0], g = s[1], m = br * share; o[i] = (uint)(m >> 24) & 0xFF | (uint)(m >> 40) & 0xFF0000 | (uint)(g * share >> 24) << 8 | 0xFF000000;
+                        uint u = n[i], v = p[i]; s[0] = br + (u & 0xFF | (ulong)(u & 0xFF0000) << 16) - (v & 0xFF | (ulong)(v & 0xFF0000) << 16); s[1] = g + (u >> 8 & 0xFF) - (v >> 8 & 0xFF);
                     }
                 }
             }

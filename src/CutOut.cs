@@ -32,7 +32,7 @@ namespace Deskside
 
         // Kept out of line, so older versions of Windows only fail here, where it's caught.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public PersonModel() { if (Force >= 0) level = Force; Ready(); }
+        public PersonModel() { if (Force >= 0) level = Force; Ready(); Models.Tidy(); }
 
         void Ready()
         {

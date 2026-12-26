@@ -20,6 +20,17 @@ namespace Deskside
             try { return Thrifty(model, device, threads); } catch (Exception) { return new LearningModelSession(model, device); }
         }
 
+        // A closed model keeps its memory, much of it on the graphics card, until .NET next cleans up. That can take hours here, as so little else is thrown away. So it's asked to, on the side.
+        static int tidying;
+        public static void Tidy()
+        {
+            if (System.Threading.Interlocked.Exchange(ref tidying, 1) != 0) return;
+            System.Threading.Tasks.Task.Delay(700).ContinueWith(delegate
+            {
+                tidying = 0; GC.Collect(); GC.WaitForPendingFinalizers(); System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce; GC.Collect();
+            });
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         static LearningModelSession Thrifty(LearningModel model, LearningModelDevice device, int threads)
         {

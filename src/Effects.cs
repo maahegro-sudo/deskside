@@ -185,7 +185,22 @@ namespace Deskside
                     Dot(x, y, colour, alpha * Math.Min(1, Math.Max(0, inside(x - cx, y - cy) + 0.5)));
         }
 
-        void Disc(double cx, double cy, double r, int colour, double alpha) { Shape(cx, cy, r + 1, colour, alpha, (x, y) => r - Math.Sqrt(x * x + y * y)); }
+        unsafe void Disc(double cx, double cy, double r, int colour, double alpha)
+        {
+            if (alpha <= 0) return; double reach = r + 1, sure = r > 0.51 ? (r - 0.51) * (r - 0.51) : -1, none = (r + 0.51) * (r + 0.51); int b = colour & 255, g = colour >> 8 & 255, re = colour >> 16 & 255, whole = alpha >= 1 ? 256 : (int)(alpha * 256);
+            int x0 = Math.Max(0, (int)Math.Floor(cx - reach)), y0 = Math.Max(0, (int)Math.Floor(cy - reach)); double x1 = Math.Min(w - 1, cx + reach), y1 = Math.Min(h - 1, cy + reach);
+            fixed (byte* p0 = px)
+                for (int y = y0; y <= y1; y++)
+                {
+                    byte* o = p0 + ((long)y * w + x0) * 4; double dy = y - cy; dy *= dy;
+                    for (int x = x0; x <= x1; x++, o += 4)
+                    {
+                        // Only the rim needs working out.
+                        double dx = x - cx, d = dx * dx + dy; int a = whole; if (d > none) { if (dx > 0) break; continue; } if (d > sure) { double k = alpha * Math.Min(1, Math.Max(0, r - Math.Sqrt(d) + 0.5)); if (k <= 0) continue; a = k >= 1 ? 256 : (int)(k * 256); }
+                        o[0] += (byte)((b - o[0]) * a >> 8); o[1] += (byte)((g - o[1]) * a >> 8); o[2] += (byte)((re - o[2]) * a >> 8);
+                    }
+                }
+        }
 
         // ---- lasting effects
 
